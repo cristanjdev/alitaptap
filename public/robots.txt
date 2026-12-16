@@ -1,0 +1,12 @@
+User-agent: *
+Disallow: /api/
+Disallow: /edit/
+Disallow: /fil/edit/
+Disallow: /family/
+Disallow: /fil/family/
+Disallow: /invite/
+Disallow: /reminders/
+Disallow: /fil/reminders/
+Disallow: /fil/invite/
+Disallow: /review
+Disallow: /fil/review

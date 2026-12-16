@@ -1,0 +1,46 @@
+import { useEffect } from 'react';
+import { Outlet, useLocation, useNavigate } from 'react-router';
+import { stripLang, withLang } from '../../shared/paths.ts';
+import { rememberedLang, useT } from '../i18n.ts';
+import { Header } from './Header.tsx';
+
+/** Pages on the dark 3D dusk world (home map, island parks, memorial shrines) use the dark header. */
+function isDarkPage(path: string): boolean {
+  return path === '/' || path.startsWith('/park/') || path.startsWith('/m/');
+}
+
+export function Layout() {
+  const { t, lang } = useT();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const path = stripLang(location.pathname);
+
+  useEffect(() => {
+    document.documentElement.lang = lang === 'fil' ? 'fil' : 'en';
+  }, [lang]);
+
+  // The language switch is remembered: a visitor who chose Filipino gets /fil links in Filipino.
+  useEffect(() => {
+    const remembered = rememberedLang();
+    if (remembered && remembered !== lang) {
+      navigate(withLang(location.pathname, remembered) + location.search + location.hash, { replace: true });
+    }
+    // Only on first load: after that the switch itself navigates.
+  }, []);
+
+  useEffect(() => {
+    if (location.hash) {
+      document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    } else {
+      window.scrollTo(0, 0);
+    }
+  }, [location.pathname, location.hash]);
+
+  return (
+    <div className={isDarkPage(path) ? 'app dark-page' : 'app'}>
+      <a className="skip-link" href="#main">{t('skip')}</a>
+      <Header dark={isDarkPage(path)} />
+      <Outlet />
+    </div>
+  );
+}

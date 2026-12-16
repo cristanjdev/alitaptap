@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 164" fill="none">
+  <defs>
+    <radialGradient id="alt-sd-ff" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFF6CE"/>
+      <stop offset="42%" stop-color="#F4C95D" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#F4C95D" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="alt-sd-eye">
+      <rect width="64" height="64" fill="white"/>
+      <path d="M44.8 39C46.2 40.5 48.4 40.5 49.8 39" stroke="black" stroke-width="2.1" stroke-linecap="round"/>
+    </mask>
+  </defs>
+  <g transform="translate(80, 12) scale(1.25)">
+    <circle cx="30.5" cy="18" r="15" fill="url(#alt-sd-ff)"/>
+    <path d="M30.5 9.4C31.6 15.1 33.4 16.9 39.1 18C33.4 19.1 31.6 20.9 30.5 26.6C29.4 20.9 27.6 19.1 21.9 18C27.6 16.9 29.4 15.1 30.5 9.4Z" fill="#F4C95D"/>
+    <circle cx="30.5" cy="18" r="2.4" fill="#FFFDF2"/>
+    <circle cx="42" cy="16.2" r="1.3" fill="#F4C95D" opacity="0.78"/>
+    <g transform="translate(2.2, 5)" mask="url(#alt-sd-eye)">
+      <path d="M16.5 47.5C15 45.2 14.8 41.6 15.8 38C17.6 31.2 24.4 27 32.5 27C36.1 27 39.3 28 41.9 29.8L43.5 25.3C43.9 24.2 45.4 24.1 46 25.1L48.4 29L51.8 26.1C52.6 25.4 54 26 53.9 27.1L53.5 33C55.4 35.4 56.2 38.6 55.4 42C54.5 46 50.8 48.5 46 48.5H20.5C18.5 48.5 17.3 48.2 16.5 47.5Z" fill="#F3EDE2"/>
+      <path d="M18.2 46.2C10.5 46.2 5.2 40.5 6.4 33C7.2 27.8 11.6 25.2 15.2 27.2C17.2 28.3 17.2 31 15.3 31.8" stroke="#F3EDE2" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+  <text x="120" y="124" text-anchor="middle" fill="#FBF8F2" font-family="'Fraunces Variable', Fraunces, Georgia, serif" font-size="34" font-weight="600" letter-spacing="-0.6">Alitaptap</text>
+  <text x="120" y="147" text-anchor="middle" fill="#F4C95D" font-family="'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', system-ui, sans-serif" font-size="13" font-weight="500" opacity="0.9">Every pet keeps glowing.</text>
+</svg>

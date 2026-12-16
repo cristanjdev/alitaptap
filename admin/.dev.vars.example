@@ -1,0 +1,17 @@
+# The admin app's secrets: copy to admin/.dev.vars for `npm run dev:admin:supabase`, and set
+# each as a secret of the "admin" Worker in production. All optional in sample-data mode.
+
+# Signs staff sessions. Its own long random string, NOT the public site's.
+SESSION_SECRET=change-me-to-a-different-long-random-string
+
+# Supabase: the same project as the public site. Staff functions run with the service-role key.
+SUPABASE_ANON_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+
+# Staff, as email:SECRET pairs, comma-separated. Make a secret with
+# `npm run admin:secret -- you@example.com`. Superadmins see and manage everything;
+# moderators work the review queue only. Removing a line ends that person's access at once.
+# Both empty in sample-data mode: admin@example.com is a superadmin and
+# moderator@example.com a moderator, and the sign-in page shows their codes.
+SUPERADMINS=
+MODERATORS=

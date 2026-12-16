@@ -1,0 +1,26 @@
+# dependencies and build output
+node_modules/
+dist/
+.wrangler/
+# Cloudflare build output and local state (the generated types in .cloudflare/types are kept)
+**/.cloudflare/output/
+**/.cloudflare/state/
+coverage/
+*.tsbuildinfo
+
+# local secrets: copy .dev.vars.example to .dev.vars
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+.env.*
+!.env.example
+
+# Supabase CLI local state
+supabase/.temp/
+supabase/.branches/
+
+# logs and OS files
+*.log
+.DS_Store
+Thumbs.db

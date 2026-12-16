@@ -1,0 +1,121 @@
+import { CHARACTERS, type CharacterId } from '../park/characters.ts';
+import { useT } from '../i18n.ts';
+import { Icon } from './Icon.tsx';
+
+/** Crisp mini portrait badge for each playable 3D character. */
+export function CharacterBadge({ id, size = 28 }: { id: CharacterId; size?: number }) {
+  return (
+    <svg className="icon character-badge" width={size} height={size} viewBox="0 0 36 36" fill="none" aria-hidden="true">
+      {id === 'cat' && (
+        <>
+          <circle cx="18" cy="18" r="17" fill="#184A5C" />
+          <circle cx="18" cy="9.5" r="3" fill="#F4C95D" />
+          <path d="M11 26C9.8 24.4 9.8 21.8 11 19.6C12.4 17 15.2 15.8 18.6 15.8C20.2 15.8 21.6 16.2 22.8 17L23.6 14.5C23.8 13.9 24.6 13.9 25 14.4L26.2 16.4L27.8 14.9C28.3 14.5 29.1 14.8 29 15.5L28.8 18.6C29.7 20 30 21.8 29.5 23.5C28.9 25.5 27.1 26.8 24.8 26.8H13.4C12.2 26.8 11.4 26.5 11 26Z" fill="#F3EDE2" />
+          <path d="M11.6 25.4C7.8 25.4 5.5 22.6 6.2 19.2C6.6 17 8.5 16 10.2 16.9" stroke="#F3EDE2" strokeWidth="2.4" strokeLinecap="round" />
+          <circle cx="23.5" cy="21" r="1.1" fill="#143D4C" />
+          <circle cx="26.8" cy="21" r="1.1" fill="#143D4C" />
+        </>
+      )}
+      {id === 'aspin' && (
+        <>
+          <circle cx="18" cy="18" r="17" fill="#184A5C" />
+          <path d="M10.5 16L12.5 9.5C13 8.2 14.8 8.4 15.1 9.8L15.6 13.2" fill="#B8844F" />
+          <path d="M25.5 16L23.5 9.5C23 8.2 21.2 8.4 20.9 9.8L20.4 13.2" fill="#B8844F" />
+          <circle cx="18" cy="18.5" r="7.5" fill="#DCAA72" />
+          <ellipse cx="18" cy="21.5" rx="4.2" ry="3.2" fill="#F5ECDC" />
+          <circle cx="18" cy="20.4" r="1.5" fill="#2B201A" />
+          <circle cx="15" cy="17.5" r="1.15" fill="#2B201A" />
+          <circle cx="21" cy="17.5" r="1.15" fill="#2B201A" />
+          <path d="M12 24.5L18 28.5L24 24.5Z" fill="#143D4C" />
+          <circle cx="18" cy="28" r="2.2" fill="#F4C95D" />
+        </>
+      )}
+      {id === 'keeper' && (
+        <>
+          <circle cx="18" cy="18" r="17" fill="#184A5C" />
+          <path d="M11 31L18 19L25 31H11Z" fill="#143D4C" stroke="#F4C95D" strokeWidth="1.2" />
+          <circle cx="18" cy="17.5" r="4.2" fill="#D9A782" />
+          <path d="M7.5 16.2L18 10.2L28.5 16.2Z" fill="#D9BA82" />
+          <circle cx="18" cy="10" r="1.4" fill="#F4C95D" />
+          <circle cx="27.5" cy="23" r="2.6" fill="#F4C95D" />
+        </>
+      )}
+      {id === 'spirit' && (
+        <>
+          <circle cx="18" cy="18" r="17" fill="#123647" />
+          <ellipse cx="18" cy="8.5" rx="6.2" ry="1.8" stroke="#F4C95D" strokeWidth="1.4" />
+          <ellipse cx="11.5" cy="21" rx="3.4" ry="6.2" transform="rotate(-18 11.5 21)" fill="#FFE699" fillOpacity="0.45" />
+          <ellipse cx="24.5" cy="21" rx="3.4" ry="6.2" transform="rotate(18 24.5 21)" fill="#FFE699" fillOpacity="0.45" />
+          <path d="M11.5 29L18 14L24.5 29H11.5Z" fill="#FBF8F2" />
+          <circle cx="18" cy="15.5" r="4" fill="#103546" />
+          <circle cx="16.7" cy="15.5" r="0.9" fill="#F4C95D" />
+          <circle cx="19.3" cy="15.5" r="0.9" fill="#F4C95D" />
+          <circle cx="18" cy="23" r="2.4" fill="#F4C95D" />
+        </>
+      )}
+      {id === 'tala' && (
+        <>
+          <circle cx="18" cy="18" r="17" fill="#184A5C" />
+          <path d="M12.5 30L14.5 22H21.5L23.5 30H12.5Z" fill="#E8833A" />
+          <circle cx="18" cy="18.2" r="5.6" fill="#D9A782" />
+          <path d="M9.5 16L18 10L26.5 16Z" fill="#4F7A5A" />
+          <circle cx="16" cy="18.8" r="1" fill="#2B201A" />
+          <circle cx="20" cy="18.8" r="1" fill="#2B201A" />
+          <circle cx="9.8" cy="26.2" r="3" fill="#FFF3C4" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+export function CharacterPicker({
+  value,
+  onChange,
+  onClose,
+  state = 'open',
+}: {
+  value: CharacterId;
+  onChange: (next: CharacterId) => void;
+  onClose: () => void;
+  state?: 'open' | 'closing';
+}) {
+  const { t } = useT();
+  return (
+    <section
+      className="park-character-picker"
+      data-state={state}
+      role="dialog"
+      aria-modal="false"
+      aria-label={t('park.chooseCharacter')}
+    >
+      <header className="park-char-head">
+        <h2>{t('park.chooseCharacter')}</h2>
+        <button type="button" className="park-char-close" aria-label={t('park.closeCharacters')} onClick={onClose}>
+          <Icon name="close" size={16} />
+        </button>
+      </header>
+      <ul className="park-char-list" role="radiogroup" aria-label={t('park.chooseCharacter')}>
+        {CHARACTERS.map((id) => {
+          const active = id === value;
+          return (
+            <li key={id}>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={active}
+                className={active ? 'park-char-option active' : 'park-char-option'}
+                onClick={() => onChange(id)}
+              >
+                <CharacterBadge id={id} size={34} />
+                <span className="park-char-text">
+                  <span className="park-char-name">{t(`park.characters.${id}.name`)}</span>
+                  <span className="park-char-desc">{t(`park.characters.${id}.desc`)}</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

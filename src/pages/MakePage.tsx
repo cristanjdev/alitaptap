@@ -1,0 +1,601 @@
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { manilaDay } from '../../shared/dates.ts';
+import { checkDraft, type DraftField, type DraftProblem } from '../../shared/memorial-form.ts';
+import { memorialPath, withLang } from '../../shared/paths.ts';
+import { placeName } from '../../shared/places.ts';
+import { ApiError, api, errorKey } from '../api.ts';
+import { Footer } from '../components/Header.tsx';
+import { Icon } from '../components/Icon.tsx';
+import { LanternPreviewCard } from '../components/LanternPreviewCard.tsx';
+import { AboutFields, draftOf, EMPTY_FIELDS, StoryFields, useParkFor, type Fields } from '../components/MemorialFields.tsx';
+import { PetPortrait } from '../components/PetPortrait.tsx';
+import { PhotoCrop } from '../components/PhotoCrop.tsx';
+import { SignInForm } from '../components/SignInForm.tsx';
+import { useT } from '../i18n.ts';
+import { useSignedIn } from '../lib/account.ts';
+import { lifeYears, longDate } from '../lib/format.ts';
+import { useReducedMotion, useTitle } from '../lib/hooks.ts';
+import { centredCrop, cropSide, openPicture, preparePhoto, SMALL_SIZE, type Crop, type Picture } from '../lib/photo.ts';
+import { keepCard, renderBestShareCardJpeg, shareCardBio } from '../lib/share-card.ts';
+
+/**
+ * "Make a memorial" (plan: Create a memorial): a photo, a few details, a few lines, then
+ * sign-in by a code from email, last, so nobody has to make an account before they know
+ * what they are making. The words are kept in this tab while the owner goes to their email.
+ */
+
+const STORE_KEY = 'alitaptap-make-v2';
+
+function savedFields(): Fields {
+  try {
+    sessionStorage.removeItem('alitaptap-make');
+    const saved = JSON.parse(sessionStorage.getItem(STORE_KEY) ?? 'null') as Partial<Fields> | null;
+    return saved && typeof saved === 'object' ? { ...EMPTY_FIELDS, ...saved } : EMPTY_FIELDS;
+  } catch {
+    return EMPTY_FIELDS;
+  }
+}
+
+const STEPS = ['photo', 'about', 'story', 'save'] as const;
+type Step = 0 | 1 | 2 | 3;
+
+const FIELD_STEP: Record<DraftField, Step> = {
+  name: 1,
+  species: 1,
+  breed: 1,
+  sex: 1,
+  place: 1,
+  born: 1,
+  adopted: 1,
+  passed: 1,
+  bornYear: 1,
+  passedYear: 1,
+  deathWording: 1,
+  story: 2,
+  favourite: 2,
+  favouriteLabel: 2,
+  markedDates: 2,
+  visibility: 2,
+};
+
+type Saving = null | 'preparing' | 'saving';
+
+export default function MakePage() {
+  const { t, lang } = useT();
+  const navigate = useNavigate();
+  const signedInHint = useSignedIn();
+  const reducedMotion = useReducedMotion();
+  const [step, setStep] = useState<Step>(0);
+  const [stepDir, setStepDir] = useState<'none' | 'forward' | 'backward'>('none');
+  const [fields, setFields] = useState<Fields>(savedFields);
+  const [picture, setPicture] = useState<Picture | null>(null);
+  const [crop, setCrop] = useState<Crop>({ cx: 0, cy: 0, zoom: 1 });
+  const [sensitive, setSensitive] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const [opening, setOpening] = useState(false);
+  const [problem, setProblem] = useState<{ field: DraftField; problem: DraftProblem } | null>(null);
+  const [account, setAccount] = useState<{ checked: boolean; email: string | null }>({ checked: false, email: null });
+  const [saving, setSaving] = useState<Saving>(null);
+  const [saveError, setSaveError] = useState('');
+  const heading = useRef<HTMLHeadingElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const firstStep = useRef(true);
+  const today = manilaDay();
+
+  useTitle(`${t('make.title')} · Alitaptap`);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(STORE_KEY, JSON.stringify(fields));
+    } catch {
+      // Private browsing: the words just aren't kept if the tab reloads.
+    }
+  }, [fields]);
+
+  // The photo's address is a local object URL; free it when the photo changes or the page closes.
+  useEffect(() => () => {
+    if (picture) URL.revokeObjectURL(picture.url);
+  }, [picture]);
+
+  const goToStep = (nextStep: Step) => {
+    if (nextStep === step) return;
+    setStepDir(nextStep > step ? 'forward' : 'backward');
+    setStep(nextStep);
+  };
+
+  useEffect(() => {
+    if (firstStep.current) {
+      firstStep.current = false;
+      return;
+    }
+    heading.current?.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
+  }, [step, reducedMotion]);
+
+  // On the last step, find out who is signed in (the hint cookie can be stale).
+  useEffect(() => {
+    if (step !== 3 || account.checked) return;
+    if (!signedInHint) {
+      setAccount({ checked: true, email: null });
+      return;
+    }
+    let live = true;
+    api.me().then(
+      (me) => live && setAccount({ checked: true, email: me.user?.email ?? null }),
+      () => live && setAccount({ checked: true, email: null }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [step, account.checked, signedInHint]);
+
+  const set = <K extends keyof Fields>(key: K, value: Fields[K]) => {
+    setFields((current) => ({ ...current, [key]: value }));
+    if (problem?.field === key) setProblem(null);
+  };
+
+  const petName = fields.name.trim() || t('make.yourPet');
+  const draft = draftOf(fields);
+
+  const choosePhoto = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setPhotoError('');
+    setOpening(true);
+    try {
+      const opened = await openPicture(file);
+      setPicture(opened);
+      setCrop(centredCrop(opened));
+    } catch {
+      setPhotoError(t('make.photo.unreadable'));
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  /** Checks the whole form; stops at the first problem on or before `upTo`. */
+  const firstProblem = (upTo: Step) => {
+    const check = checkDraft(draft, today);
+    if (check.ok || FIELD_STEP[check.field] > upTo) return null;
+    return { field: check.field, problem: check.problem };
+  };
+
+  const next = () => {
+    const found = firstProblem(step);
+    if (found) {
+      setProblem(found);
+      goToStep(FIELD_STEP[found.field]);
+      requestAnimationFrame(() => document.getElementById(`make-${found.field}`)?.focus());
+      return;
+    }
+    setProblem(null);
+    goToStep(Math.min(3, step + 1) as Step);
+  };
+
+  const save = async () => {
+    const check = checkDraft(draft, today);
+    if (!check.ok) {
+      setProblem({ field: check.field, problem: check.problem });
+      goToStep(FIELD_STEP[check.field]);
+      return;
+    }
+    const pet = check.pet;
+    setSaveError('');
+    setSaving('preparing');
+    try {
+      const form = new FormData();
+      form.append('pet', JSON.stringify(pet));
+      let card: Blob | null = null;
+      if (picture) {
+        const prepared = await preparePhoto(picture, crop);
+        form.append('small', prepared.small, 'small.jpg');
+        form.append('large', prepared.large, 'large.jpg');
+        if (sensitive) {
+          form.append('sensitive', '1');
+        } else {
+          const petPlace = placeName(pet.place);
+          const petYears = lifeYears(pet);
+          card = await renderBestShareCardJpeg(
+            {
+              name: pet.name,
+              line: shareCardBio({
+                kind: pet.breed?.trim() || t(`species.${pet.species}`),
+                place: petPlace,
+                years: petYears,
+              }),
+              eyebrow: t('made.cardEyebrow'),
+              invite: t('memorial.lightFor', { name: pet.name }),
+              photo: prepared.largeCanvas,
+              species: pet.species,
+              seed: pet.name,
+              host: window.location.host,
+            },
+            { subtitle: [petYears, petPlace].filter(Boolean).join(' · ') },
+          );
+          form.append('card', card, 'card.jpg');
+        }
+      }
+      setSaving('saving');
+      const made = await api.makeMemorial(form);
+      if (card) keepCard(made.slug, card);
+      try {
+        sessionStorage.removeItem(STORE_KEY);
+      } catch {
+        // Nothing kept, nothing to clear.
+      }
+      navigate(memorialPath(made.slug, lang), { state: { made } });
+    } catch (cause) {
+      setSaving(null);
+      if (cause instanceof ApiError) {
+        if (cause.code === 'sign_in_required') {
+          setAccount({ checked: true, email: null });
+          return;
+        }
+        if (cause.code === 'invalid') {
+          const field = cause.details.field as DraftField;
+          setProblem({ field, problem: cause.details.problem as DraftProblem });
+          goToStep(FIELD_STEP[field] ?? 1);
+          return;
+        }
+        if (cause.code === 'bad_photo') {
+          setSaveError(t('make.save.photo'));
+          return;
+        }
+        if (cause.code === 'daily_limit' || cause.code === 'photos_unavailable') {
+          setSaveError(t(`make.save.${cause.code}`));
+          return;
+        }
+      }
+      setSaveError(cause instanceof Error && cause.message === 'too_big' ? t('make.save.photo') : t(`errors.${errorKey(cause)}`));
+    }
+  };
+
+  /** A field's error, if the current problem is about it. */
+  const errorFor = (field: DraftField): string | null =>
+    problem?.field === field ? t(`make.problems.${problem.problem}`) : null;
+
+  const stepName = t(`make.steps.${STEPS[step]}`);
+  const isSaveReady = step === 3 && Boolean(account.checked && account.email);
+  const stepStageClass = isSaveReady
+    ? 'make-step-stage step-reveal'
+    : stepDir === 'forward'
+      ? 'make-step-stage step-enter-forward'
+      : stepDir === 'backward'
+        ? 'make-step-stage step-enter-backward'
+        : 'make-step-stage';
+
+  const previewCard = (
+    <LanternPreviewCard
+      className={step === 1 ? 'make-preview is-sticky' : 'make-preview'}
+      fields={fields}
+      media={
+        picture ? (
+          (() => {
+            const side = cropSide(picture, crop.zoom);
+            return (
+              <div className="make-preview-inner">
+                <img
+                  src={picture.url}
+                  alt=""
+                  className={sensitive ? 'make-preview-photo blurred' : 'make-preview-photo'}
+                  style={{
+                    left: `${(0.5 - crop.cx / side) * 100}%`,
+                    top: `${(0.5 - crop.cy / side) * 100}%`,
+                    width: `${(picture.width / side) * 100}%`,
+                    height: `${(picture.height / side) * 100}%`,
+                  }}
+                />
+              </div>
+            );
+          })()
+        ) : (
+          <PetPortrait
+            slug={fields.name.trim() || 'preview'}
+            species={fields.species || 'aspin'}
+            alt=""
+            size={180}
+          />
+        )
+      }
+    />
+  );
+
+  return (
+    <div className="page-light">
+      <main id="main" className="page-shell make-page">
+        <header className="page-hero">
+          <div className="page-hero-inner">
+            <div className="page-hero-title">
+              <h1>{t('make.title')}</h1>
+              <div className={step === 0 ? 'hero-lead-collapse open' : 'hero-lead-collapse'} aria-hidden={step !== 0}>
+                <p className="page-hero-lead">{t('make.intro')}</p>
+              </div>
+            </div>
+
+            <ol className="make-progress" aria-label={t('make.step', { n: step + 1, total: STEPS.length, name: stepName })}>
+              {STEPS.map((key, index) => (
+                <li key={key} className={index < step ? 'done' : index === step ? 'current' : undefined} aria-current={index === step ? 'step' : undefined}>
+                  <span className="make-step-num" aria-hidden="true">{index + 1}</span>
+                  <span className="make-step-label">{t(`make.steps.${key}`)}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </header>
+
+        <div className="page-wide make-body">
+          <div className={isSaveReady ? 'make-grid is-save-ready' : 'make-grid'}>
+          <div className="make-column">
+          <section className={isSaveReady ? 'make-step make-step-flush' : 'make-step'} aria-labelledby="make-step-title">
+          <div key={isSaveReady ? 'save-ready' : `step-${step}`} className={stepStageClass}>
+
+          {step === 0 && (
+            <>
+              <h2 id="make-step-title" ref={heading} tabIndex={-1}>{t('make.photo.title')}</h2>
+              <p className="muted">{t('make.photo.hint')}</p>
+              <input ref={fileInput} type="file" accept="image/*" className="visually-hidden" tabIndex={-1} aria-hidden="true" onChange={(e) => void choosePhoto(e)} />
+              <div key={picture ? 'crop' : 'pick'} className="photo-panel-stage">
+                {picture ? (
+                  <PhotoCrop picture={picture} crop={crop} onChange={setCrop}>
+                    {Math.min(picture.width, picture.height) < SMALL_SIZE && <p className="muted small-print">{t('make.photo.small')}</p>}
+                    <label className={sensitive ? 'sensitive-toggle on' : 'sensitive-toggle'}>
+                      <input
+                        type="checkbox"
+                        className="visually-hidden"
+                        checked={sensitive}
+                        onChange={(e) => setSensitive(e.target.checked)}
+                      />
+                      <span className="sensitive-toggle-text">
+                        <span className="sensitive-toggle-title">{t('make.photo.sensitive')}</span>
+                        <span className="sensitive-toggle-hint">{t('make.photo.sensitiveHint')}</span>
+                      </span>
+                      <span className="sensitive-switch" aria-hidden="true" />
+                    </label>
+                    <div className="make-photo-buttons">
+                      <button type="button" className="btn btn-outline" onClick={() => fileInput.current?.click()}>
+                        <Icon name="photo" size={16} />
+                        {t('make.photo.another')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline photo-remove-btn"
+                        onClick={() => setPicture(null)}
+                      >
+                        <Icon name="trash" size={16} />
+                        {t('make.photo.remove')}
+                      </button>
+                    </div>
+                  </PhotoCrop>
+                ) : (
+                  <button type="button" className="photo-pick" onClick={() => fileInput.current?.click()} disabled={opening}>
+                    <Icon name="photo" size={32} />
+                    <span>{opening ? t('make.photo.reading') : t('make.photo.choose')}</span>
+                  </button>
+                )}
+              </div>
+              {photoError && <p className="form-error" role="alert">{photoError}</p>}
+            </>
+          )}
+
+          {step === 1 && (
+            <>
+              <h2 id="make-step-title" ref={heading} tabIndex={-1}>{t('make.about.title', { name: petName })}</h2>
+              <AboutFields fields={fields} set={set} errorFor={errorFor} petName={petName} today={today} />
+            </>
+          )}
+
+          {step === 2 && (
+            <>
+              <div className="make-step-head">
+                <h2 id="make-step-title" ref={heading} tabIndex={-1}>{t('make.story.title')}</h2>
+                <span className="optional-group-badge">{t('make.about.optionalTitle')}</span>
+              </div>
+              <StoryFields fields={fields} set={set} errorFor={errorFor} petName={petName} />
+            </>
+          )}
+
+          {isSaveReady ? (
+            <SaveSummary
+              fields={fields}
+              email={account.email!}
+              preview={previewCard}
+              headingRef={heading}
+              saving={saving}
+              saveError={saveError}
+              goTo={goToStep}
+              onBack={() => goToStep(2)}
+              onSave={() => void save()}
+            />
+          ) : step === 3 ? (
+            <>
+              <h2 id="make-step-title" ref={heading} tabIndex={-1}>
+                {t('make.save.title')}
+              </h2>
+              {!account.checked ? (
+                <p className="muted" role="status">…</p>
+              ) : saving ? (
+                <p role="status">{saving === 'preparing' ? t('make.save.preparing') : t('make.save.saving')}</p>
+              ) : (
+                <>
+                  <p className="muted">{t('make.save.intro')}</p>
+                  <SignInForm
+                    verifyLabel={t('signIn.verifyAndSave')}
+                    onSignedIn={(email) => {
+                      setAccount({ checked: true, email });
+                      void save();
+                    }}
+                  />
+                  <p className="muted small-print">{t('signIn.later')}</p>
+                </>
+              )}
+              {saveError && <p className="form-error" role="alert">{saveError}</p>}
+              <p className="muted small-print">
+                {t('make.save.privacy')} <Link to={withLang('/terms', lang)}>{t('footer.terms')}</Link> · <Link to={withLang('/privacy', lang)}>{t('footer.privacy')}</Link>
+              </p>
+            </>
+          ) : null}
+
+          </div>
+
+          {!isSaveReady && (
+          <div className="make-step-foot">
+            {step === 0 && !picture ? (
+              <>
+                <p className="muted small-print make-skip-note">{t('make.photo.skipHint')}</p>
+                <button type="button" className="btn btn-outline" onClick={next}>
+                  {t('make.photo.skip')}
+                </button>
+              </>
+            ) : (
+              <>
+                {step > 0 ? (
+                  <button type="button" className="btn btn-outline btn-lg" onClick={() => goToStep(Math.max(0, step - 1) as Step)} disabled={saving !== null}>
+                    {t('make.back')}
+                  </button>
+                ) : (
+                  <span />
+                )}
+                {step < 3 && (
+                  <button type="button" className="btn btn-dark btn-lg" onClick={next}>
+                    {t('make.next')}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+          )}
+        </section>
+          </div>
+
+          {!isSaveReady && previewCard}
+          </div>
+        </div>
+      </main>
+      <Footer />
+    </div>
+  );
+}
+
+/**
+ * Unified 2-column Save review: the live memorial keepsake card on the left
+ * paired with an uncluttered white review & publish sheet on the right.
+ */
+function SaveSummary({ fields, email, preview, headingRef, saving, saveError, goTo, onBack, onSave }: {
+  fields: Fields;
+  email: string;
+  preview: ReactNode;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  saving: Saving;
+  saveError: string;
+  goTo: (step: Step) => void;
+  onBack: () => void;
+  onSave: () => void;
+}) {
+  const { t, lang } = useT();
+  const park = useParkFor(fields.place);
+  const draft = draftOf(fields);
+  const formatDay = (date: string | null, year: number | null): string =>
+    date ? longDate(date, lang) : year ? String(year) : '';
+
+  const passedLabel = t(`make.about.goneShort.${fields.deathWording === 'missing' ? 'missing' : 'passed'}`);
+  const passedText = formatDay(draft.passed, draft.passedYear);
+  const bornText = formatDay(draft.born, draft.bornYear);
+  const adoptedText = formatDay(draft.adopted, null);
+  const favourite =
+    fields.favourite === 'other'
+      ? fields.favouriteLabel.trim()
+      : fields.favourite
+        ? t(`make.story.favourites.${fields.favourite}`)
+        : '';
+
+  const dateRows: Array<{ label: string; value: string; quiet?: boolean }> = [
+    ...(passedText ? [{ label: passedLabel, value: passedText }] : []),
+    ...(bornText ? [{ label: t('make.about.born'), value: bornText }] : []),
+    ...(adoptedText ? [{ label: t('make.about.adopted'), value: adoptedText }] : []),
+  ];
+  if (dateRows.length === 0) {
+    dateRows.push({ label: passedLabel, value: t('make.save.notGiven'), quiet: true });
+  }
+
+  const visibilityText = t(`make.story.${fields.visibility}`);
+
+  const detailRows: Array<{ label: string; value: string }> = [
+    ...(favourite ? [{ label: t('memorial.favourite'), value: favourite }] : []),
+    { label: t('make.save.visibility'), value: visibilityText },
+    ...(fields.visibility === 'public' && park ? [{ label: t('make.save.park'), value: park.name }] : []),
+  ];
+
+  return (
+    <div className="save-split">
+      <div className="save-preview-col">
+        {preview}
+      </div>
+
+      <div className="save-sheet">
+        <div className="save-sheet-body">
+          <h2 id="make-step-title" ref={headingRef} tabIndex={-1} className="save-sheet-heading">
+            {t('make.save.readyTitle')}
+          </h2>
+
+          <div className="save-sheet-groups">
+            <section className="save-sheet-group">
+              <div className="save-sheet-head">
+                <h3>{t('make.save.datesTitle')}</h3>
+                <button type="button" className="save-edit-link" onClick={() => goTo(1)}>
+                  {t('make.save.edit')}
+                </button>
+              </div>
+              <dl className="save-sheet-list">
+                {dateRows.map((row) => (
+                  <div key={row.label} className="save-sheet-kv">
+                    <dt>{row.label}</dt>
+                    <dd className={row.quiet ? 'quiet' : undefined}>{row.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+
+            <section className="save-sheet-group">
+              <div className="save-sheet-head">
+                <h3>{t('make.save.detailsTitle')}</h3>
+                <button type="button" className="save-edit-link" onClick={() => goTo(2)}>
+                  {t('make.save.edit')}
+                </button>
+              </div>
+              <dl className="save-sheet-list">
+                {detailRows.map((row) => (
+                  <div key={row.label} className="save-sheet-kv">
+                    <dt>{row.label}</dt>
+                    <dd>{row.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+
+            <div className="save-sheet-account">
+              <span>{t('make.save.account')}</span>
+              <strong>{email}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="save-sheet-foot">
+          {saveError && <p className="form-error" role="alert">{saveError}</p>}
+          <p className="muted small-print save-sheet-legal">
+            {t('make.save.privacy')} <Link to={withLang('/terms', lang)}>{t('footer.terms')}</Link> · <Link to={withLang('/privacy', lang)}>{t('footer.privacy')}</Link>
+          </p>
+          <div className="save-sheet-actions">
+            <button type="button" className="btn btn-outline btn-lg" onClick={onBack} disabled={saving !== null}>
+              {t('make.back')}
+            </button>
+            <button type="button" className="btn btn-gold btn-lg" onClick={onSave} disabled={saving !== null}>
+              {saving === 'preparing' ? t('make.save.preparing') : saving === 'saving' ? t('make.save.saving') : t('make.save.save')}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
