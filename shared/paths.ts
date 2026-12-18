@@ -38,7 +38,7 @@ const SLUG_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 /**
  * "bantay-k7m2q9xd": the name plus 8 characters from a strong random source, so an unlisted
  * memorial's link can't be guessed. The database makes real slugs (private.new_slug); this
- * copy of its rules serves the sample-data mode.
+ * copy of its rules serves the tests' in-memory store.
  */
 export function newSlug(name: string): string {
   const base = name

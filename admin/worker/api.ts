@@ -2,14 +2,13 @@ import { can, REASON_MAX, type Area, type Page } from '../../shared/admin.ts';
 import { isParkCode, PARK_LAYOUTS, type ParkLayout } from '../../shared/places.ts';
 import { REPORT_TARGETS, REVIEW_DECISIONS, type ReportTarget, type ReviewDecision, type ReviewQueue, type Visibility } from '../../shared/types.ts';
 import { checkEmailCode, normalizeEmail, sendEmailCode } from '../../worker/auth.ts';
-import { isMock, photoUrl } from '../../worker/env.ts';
-import { getMockStore } from '../../worker/store.ts';
+import { isTestMode, photoUrl } from '../../worker/env.ts';
 import { apiError, clientIp, json, readJson } from '../../worker/http.ts';
 import { deleteKeys, servePhoto } from '../../worker/photos.ts';
 import { currentTotp, matchTotp } from '../../worker/totp.ts';
 import type { AdminEnv } from './env.ts';
-import { checkPassword, DEV_PASSWORD, passwordProblem, setPassword } from './passwords.ts';
-import { clearCookie, DEV_MODERATOR, DEV_SUPERADMIN, DEV_TOTP_SECRET, getStaff, sessionCookie, staffEntry, type Actor } from './staff.ts';
+import { checkPassword, passwordProblem, setPassword } from './passwords.ts';
+import { clearCookie, DEV_TOTP_SECRET, getStaff, sessionCookie, staffEntry, type Actor } from './staff.ts';
 import { getStaffStore, type Cursor, type MemorialChange } from './store.ts';
 
 /**
@@ -119,7 +118,7 @@ async function signIn(request: Request, env: AdminEnv): Promise<Response> {
 
 /**
  * POST /api/auth/reset/start {email}: emails a code to listed staff only, for setting or
- * resetting the password. (Sample-data mode shows the code.)
+ * resetting the password. (The tests get the code back.)
  */
 async function startReset(request: Request, env: AdminEnv): Promise<Response> {
   const email = normalizeEmail((await readJson(request)).email);
@@ -130,8 +129,8 @@ async function startReset(request: Request, env: AdminEnv): Promise<Response> {
   const sent = await sendEmailCode(env, email);
   if (sent === 'slow_down') return apiError(429, 'slow_down');
   if (sent === 'unavailable') return apiError(502, 'auth_unavailable');
-  if (!isMock(env)) return ok({ sent: true });
-  // Sample data: the code, and the authenticator code too for the sample staff's shared secret.
+  if (!isTestMode(env)) return ok({ sent: true });
+  // Tests only: the code, and the authenticator code too for the test staff's shared secret.
   return ok({ sent: true, devCode: sent.devCode, ...(entry.secret === DEV_TOTP_SECRET ? { devTotp: await currentTotp(entry.secret) } : {}) });
 }
 
@@ -159,13 +158,6 @@ async function resetPassword(request: Request, env: AdminEnv): Promise<Response>
   if (set === 'weak_password') return apiError(400, 'weak_password', { problem: 'rules' });
   if (set === 'unavailable') return apiError(502, 'auth_unavailable');
   return startSession(request, env, { id: user.id, email, role: entry.role }, 'staff.password_set');
-}
-
-/** GET /api/auth/sample: sample-data mode only, the sample staff and their current codes. */
-async function sampleStaff(env: AdminEnv): Promise<Response> {
-  // Only while the sample superadmin is staff with the sample secret (lists empty, or listed so).
-  if (!isMock(env) || staffEntry(env, DEV_SUPERADMIN)?.secret !== DEV_TOTP_SECRET) return apiError(404, 'not_found');
-  return ok({ superadmin: DEV_SUPERADMIN, moderator: DEV_MODERATOR, password: DEV_PASSWORD, totp: await currentTotp(DEV_TOTP_SECRET) });
 }
 
 // ---------------------------------------------------------------------------------------
@@ -200,13 +192,6 @@ export async function handleAdminApi(request: Request, env: AdminEnv): Promise<R
   if (path === '/api/auth/sign-in' && method === 'POST') return signIn(request, env);
   if (path === '/api/auth/reset/start' && method === 'POST') return startReset(request, env);
   if (path === '/api/auth/reset' && method === 'POST') return resetPassword(request, env);
-  if (path === '/api/auth/sample' && method === 'GET') return sampleStaff(env);
-  // Sample mode only: the park layout and closed parks, which the public site's sample server
-  // follows (worker/sample-sync.ts). Nothing here that the public site doesn't show anyway.
-  if (path === '/api/sample/parks' && method === 'GET') {
-    const sample = getMockStore(env);
-    return sample ? json(sample.parkSettings()) : apiError(404, 'not_found');
-  }
 
   const staff = await getStaff(request, env);
   if (path === '/api/session' && method === 'GET') {

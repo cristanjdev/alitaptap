@@ -1,18 +1,19 @@
 # Copy to .dev.vars for `npm run dev`. In production set each one as a Worker secret.
-# Everything is optional in mock mode (DATA_MODE is "mock" in cloudflare.config.ts).
+# `npm run dev` works on the live Supabase project, so the Supabase keys are required.
 
 # Signs the visitor-session and sign-in cookies and hashes visitor ids. Any long random string.
 SESSION_SECRET=change-me-to-a-long-random-string
 
-# Cloudflare Turnstile. This test secret always passes; leave empty in mock mode to skip the check.
+# Cloudflare Turnstile. For local dev use Cloudflare's test secret, which always passes:
+# 1x0000000000000000000000000000000AA
 # The matching test site key, 1x00000000000000000000AA, is the default in src/turnstile.ts.
-TURNSTILE_SECRET=
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA
 
 # OpenAI omni-moderation (free): checks messages, stories and photos. Empty: text passes the local
 # rules and the word list only, and photos are not checked at all. Set it before launch.
 OPENAI_API_KEY=
 
-# Supabase (DATA_MODE=supabase). The anon key reads and runs email sign-in (Supabase Auth); the
+# Supabase (required). The anon key reads and runs email sign-in (Supabase Auth); the
 # service-role key is used only by the Worker for writes, through database functions that check
 # everything again. SUPABASE_URL is set in cloudflare.config.ts.
 SUPABASE_ANON_KEY=
@@ -20,7 +21,6 @@ SUPABASE_SERVICE_ROLE_KEY=
 
 # Staff tools (review queue, parks, managers) are in the admin app: see admin/.dev.vars.example.
 
-# Resend, for date reminder emails. Empty in mock mode: reminders go to an in-memory outbox
-# (POST /api/dev/reminders sends a day's reminders there). Also set SITE_URL and EMAIL_FROM
-# in cloudflare.config.ts, on a sending domain verified with Resend.
+# Resend, for date reminder emails. Empty: no reminder is sent. Also set SITE_URL and
+# EMAIL_FROM in cloudflare.config.ts, on a sending domain verified with Resend.
 RESEND_API_KEY=

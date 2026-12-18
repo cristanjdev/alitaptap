@@ -17,7 +17,6 @@ export function SignInForm({ verifyLabel, onSignedIn }: { verifyLabel?: string; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
-  const [devCode, setDevCode] = useState<string | null>(null);
   const codeInput = useRef<HTMLInputElement>(null);
   const emailId = useId();
   const codeId = useId();
@@ -35,8 +34,7 @@ export function SignInForm({ verifyLabel, onSignedIn }: { verifyLabel?: string; 
     setBusy(true);
     setError('');
     try {
-      const result = await api.startSignIn(address);
-      setDevCode(result.devCode ?? null);
+      await api.startSignIn(address);
       if (stage !== 'code') setStageDir('forward');
       setStage('code');
       setCode('');
@@ -108,7 +106,6 @@ export function SignInForm({ verifyLabel, onSignedIn }: { verifyLabel?: string; 
       ) : (
         <form key="code" className={stageClass} onSubmit={onCode} noValidate>
           <p className="form-ok" role="status">{info}</p>
-          {devCode && <p className="dev-code">{t('signIn.devCode', { code: devCode })}</p>}
           <label className="field-label" htmlFor={codeId}>{t('signIn.code')}</label>
           <div className="field-row">
             <input
@@ -144,7 +141,6 @@ export function SignInForm({ verifyLabel, onSignedIn }: { verifyLabel?: string; 
                 setStageDir('backward');
                 setStage('email');
                 setCode('');
-                setDevCode(null);
                 setInfo('');
                 setError('');
               }}

@@ -13,7 +13,7 @@ import {
   type ReportTarget,
 } from '../shared/types.ts';
 import { clearSignIn, getUser, hasUserCookie, normalizeEmail, signOut, startSignIn, verifySignIn } from './auth.ts';
-import { isMock, photoUrl, type AppEnv } from './env.ts';
+import { isTestMode, photoUrl, type AppEnv } from './env.ts';
 import { apiError, clientIp, isSameOrigin, json, readJson } from './http.ts';
 import { createMemorial } from './make.ts';
 import { acceptInvite, familyList, inviteFamily, leaveFamily, readInvite, removeFamily, TOKEN_PATTERN } from './family.ts';
@@ -22,8 +22,7 @@ import { devRunReminders, exampleEmail, readReminder, readStopLink, setReminder,
 import { deleteMemorial, editMemorial, exportData, hideMessage } from './owner.ts';
 import { servePhoto } from './photos.ts';
 import { getSession, startSession, turnstileRequired, visitorId } from './session.ts';
-import { getMockStore, getStore, type PrivateMemorial } from './store.ts';
-import { followAdminParks } from './sample-sync.ts';
+import { getStore, type PrivateMemorial } from './store.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EVENT_NAMES = new Set(['share_messenger', 'share_native', 'copy_link', 'qr_download']);
@@ -59,7 +58,7 @@ async function cached(
   seconds: number,
   produce: () => Promise<Response>,
 ): Promise<Response> {
-  if (isMock(env)) return produce();
+  if (isTestMode(env)) return produce();
   const cache = caches.default;
   const key = new Request(request.url, { method: 'GET' });
   const hit = await cache.match(key);
@@ -76,7 +75,7 @@ async function handleRead(request: Request, env: AppEnv, ctx: ExecutionContext, 
   const store = getStore(env);
   let match: RegExpExecArray | null;
 
-  if (path === '/api/health') return json({ ok: true, mode: isMock(env) ? 'mock' : 'supabase' });
+  if (path === '/api/health') return json({ ok: true });
 
   if (path.startsWith('/api/photos/')) return servePhoto(request, env, ctx, path.slice('/api/photos/'.length));
 
@@ -333,9 +332,6 @@ export async function handleApi(request: Request, env: AppEnv, ctx: ExecutionCon
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '');
   try {
-    // Sample mode on a dev machine: follow the admin app's park layout (see sample-sync.ts).
-    const sample = env.SAMPLE_ADMIN_URL ? getMockStore(env) : null;
-    if (sample) await followAdminParks(sample, env.SAMPLE_ADMIN_URL);
     if (request.method === 'GET' || request.method === 'HEAD') return await handleRead(request, env, ctx, path, url);
     if (request.method === 'POST') {
       // A reminder's stop link is posted by mail apps (one-click unsubscribe), from no page of

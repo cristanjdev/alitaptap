@@ -556,7 +556,6 @@ export const en = {
     resend: 'Send a new code',
     resent: 'A new code is on its way.',
     otherEmail: 'Use a different email',
-    devCode: 'Sample-data mode: no email was sent. Your code is {{code}}.',
     later: 'Sign-in with a mobile number, Facebook or Google is coming.',
     errors: {
       bad_email: 'Please check the email address.',

@@ -1,11 +1,9 @@
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import type { Staff } from '../../../shared/admin.ts';
 import { api } from '../api.ts';
 import { ErrorNote, useTitle } from '../lib.tsx';
 
-type Sample = { superadmin: string; moderator: string; password: string; totp: string };
 type View = 'sign-in' | 'reset-email' | 'reset';
-type Dev = { devCode?: string; devTotp?: string };
 
 const digits = (value: string) => value.replace(/\D/g, '').slice(0, 6);
 
@@ -18,25 +16,6 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (staff: Staff) 
   const [view, setView] = useState<View>('sign-in');
   useTitle(view === 'sign-in' ? 'Sign in' : 'Set your password');
   const [email, setEmail] = useState('');
-  const [sample, setSample] = useState<Sample | null>(null);
-  // Sample-data mode only: the codes from the last "email me a code".
-  const [dev, setDev] = useState<Dev>({});
-
-  // Sample-data mode only: the sample staff and their current authenticator code.
-  useEffect(() => {
-    let alive = true;
-    const load = () =>
-      api.sample().then(
-        (found) => alive && setSample(found),
-        () => undefined,
-      );
-    void load();
-    const timer = window.setInterval(() => void load(), 10_000);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, []);
 
   return (
     <main className="signin">
@@ -48,12 +27,12 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (staff: Staff) 
           </span>
         </div>
         {view === 'sign-in' && (
-          <SignInForm email={email} setEmail={setEmail} sample={sample} onSignedIn={onSignedIn} onForgot={() => setView('reset-email')} />
+          <SignInForm email={email} setEmail={setEmail} onSignedIn={onSignedIn} onForgot={() => setView('reset-email')} />
         )}
         {view === 'reset-email' && (
-          <ResetEmailForm email={email} setEmail={setEmail} onSent={(sent) => { setDev(sent); setView('reset'); }} onBack={() => setView('sign-in')} />
+          <ResetEmailForm email={email} setEmail={setEmail} onSent={() => setView('reset')} onBack={() => setView('sign-in')} />
         )}
-        {view === 'reset' && <ResetForm email={email} sample={sample} dev={dev} onSignedIn={onSignedIn} onBack={() => setView('reset-email')} />}
+        {view === 'reset' && <ResetForm email={email} onSignedIn={onSignedIn} onBack={() => setView('reset-email')} />}
       </div>
     </main>
   );
@@ -69,10 +48,6 @@ function PasswordInput({ id, value, onChange, autoComplete }: { id: string; valu
       </button>
     </div>
   );
-}
-
-function SampleNote({ children }: { children: ReactNode }) {
-  return <p className="dev">Sample data: {children}</p>;
 }
 
 function useSubmit() {
@@ -96,11 +71,10 @@ function useSubmit() {
 function SignInForm(props: {
   email: string;
   setEmail: (v: string) => void;
-  sample: Sample | null;
   onSignedIn: (staff: Staff) => void;
   onForgot: () => void;
 }) {
-  const { email, setEmail, sample } = props;
+  const { email, setEmail } = props;
   const [password, setPassword] = useState('');
   const [totp, setTotp] = useState('');
   const { busy, error, run } = useSubmit();
@@ -111,13 +85,6 @@ function SignInForm(props: {
       const { staff } = await api.signIn(email.trim(), password, totp);
       props.onSignedIn(staff);
     });
-
-  const fillSample = (who: 'superadmin' | 'moderator') => {
-    if (!sample) return;
-    setEmail(sample[who]);
-    setPassword(sample.password);
-    setTotp(sample.totp);
-  };
 
   return (
     <form className="signin-form" onSubmit={(e) => void submit(e)}>
@@ -162,34 +129,19 @@ function SignInForm(props: {
         </button>
       </div>
 
-      {sample && (
-        <div className="sample-box">
-          <div className="sample-head">
-            <span className="sample-title">Sample mode</span>
-            <span className="muted small">Code <code>{sample.totp}</code></span>
-          </div>
-          <div className="sample-actions">
-            <button type="button" className="btn btn-small" onClick={() => fillSample('superadmin')}>
-              Fill superadmin
-            </button>
-            <button type="button" className="btn btn-small" onClick={() => fillSample('moderator')}>
-              Fill moderator
-            </button>
-          </div>
-        </div>
-      )}
     </form>
   );
 }
 
-function ResetEmailForm(props: { email: string; setEmail: (v: string) => void; onSent: (sent: Dev) => void; onBack: () => void }) {
+function ResetEmailForm(props: { email: string; setEmail: (v: string) => void; onSent: () => void; onBack: () => void }) {
   const { email, setEmail } = props;
   const { busy, error, run } = useSubmit();
   const id = useId();
 
   const submit = (event: FormEvent) =>
     run(event, async () => {
-      props.onSent(await api.startReset(email.trim()));
+      await api.startReset(email.trim());
+      props.onSent();
     });
 
   return (
@@ -219,8 +171,8 @@ function ResetEmailForm(props: { email: string; setEmail: (v: string) => void; o
   );
 }
 
-function ResetForm(props: { email: string; sample: Sample | null; dev: Dev; onSignedIn: (staff: Staff) => void; onBack: () => void }) {
-  const { email, sample, dev } = props;
+function ResetForm(props: { email: string; onSignedIn: (staff: Staff) => void; onBack: () => void }) {
+  const { email } = props;
   const [code, setCode] = useState('');
   const [totp, setTotp] = useState('');
   const [password, setPassword] = useState('');
@@ -228,7 +180,6 @@ function ResetForm(props: { email: string; sample: Sample | null; dev: Dev; onSi
   const { busy, error, run } = useSubmit();
   const ids = { code: useId(), totp: useId(), password: useId(), again: useId() };
   const mismatch = again.length > 0 && again !== password;
-  const sampleTotp = dev.devTotp ?? (sample && (email.trim().toLowerCase() === sample.superadmin || email.trim().toLowerCase() === sample.moderator) ? sample.totp : undefined);
 
   const submit = (event: FormEvent) =>
     run(event, async () => {
@@ -249,12 +200,10 @@ function ResetForm(props: { email: string; sample: Sample | null; dev: Dev; onSi
         <div className="signin-field">
           <label className="label" htmlFor={ids.code}>Email code</label>
           <input id={ids.code} className="code" inputMode="numeric" autoComplete="off" placeholder="000000" value={code} onChange={(e) => setCode(digits(e.target.value))} required autoFocus />
-          {dev.devCode && <SampleNote><code>{dev.devCode}</code></SampleNote>}
         </div>
         <div className="signin-field">
           <label className="label" htmlFor={ids.totp}>Authenticator code</label>
           <input id={ids.totp} className="code" inputMode="numeric" autoComplete="one-time-code" placeholder="000000" value={totp} onChange={(e) => setTotp(digits(e.target.value))} required />
-          {sampleTotp && <SampleNote><code>{sampleTotp}</code></SampleNote>}
         </div>
       </div>
 

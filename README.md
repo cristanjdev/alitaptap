@@ -24,32 +24,32 @@ It is a website for laptops, desktops and phones, not a mobile app.
 
 ## Development
 
-The first build slice follows the plan's first step: a walkable 3D island park with one grove of 50 sample lanterns (Cebu), the memorial page, the home page, and the database with its access rules. The second adds the core of the first release: making a memorial (photo, details, story, sign-in with an emailed code), the share picture, and "Your memorials". The third adds the owner's tools (change a memorial and its photo, delete it, hide messages, download everything) and the review queue for moderators, behind two-factor sign-in. The fourth adds inviting family to a memorial, and the fifth date reminders by email (from the plan's phase 2). Staff work in a separate admin app (`admin/`): numbers, the review queue, memorials, accounts, parks and an activity log. Everything runs on sample data in memory, with no accounts, keys or Docker.
+The first build slice follows the plan's first step: a walkable 3D island park with one grove of 50 sample lanterns (Cebu), the memorial page, the home page, and the database with its access rules. The second adds the core of the first release: making a memorial (photo, details, story, sign-in with an emailed code), the share picture, and "Your memorials". The third adds the owner's tools (change a memorial and its photo, delete it, hide messages, download everything) and the review queue for moderators, behind two-factor sign-in. The fourth adds inviting family to a memorial, and the fifth date reminders by email (from the plan's phase 2). Staff work in a separate admin app (`admin/`): numbers, the review queue, memorials, accounts, parks and an activity log. Local development runs on the live Supabase project: there is no sample-data mode.
 
 Needs Node 22.22 or later.
 
 ```sh
 npm install
-npm run dev       # site and Worker at http://localhost:5173, sample data in memory
-npm run dev:admin # the admin app at http://localhost:5175, on its own sample data
+npm run dev       # site and Worker at http://localhost:5173, on the live database
+npm run dev:admin # the admin app at http://localhost:5175, on the live database
 npm test        # database rules (in PGlite), dates, screening, the make form, park layout, API
 npm run check   # build, typecheck and tests
 ```
 
-Good pages to try: `/park/cebu`, `/m/bantay-b3sw5h`, `/fil/m/bantay-b3sw5h`, `/make`, `/sign-in` ("Your memorials", where each memorial has a Change link), and `/family/<slug>` (from a memorial's Family button). The admin app runs as its own server, so it has its own sample data; sign in there as `admin@example.com` (superadmin) or `moderator@example.com` with the password `sample-password`; the sign-in page shows the current authenticator code. Sample dates move with the calendar, so Bantay's 40th day, Mochi's 9th night and Choco's birthday are always today. In sample-data mode sign-in sends no email: the code shows on the page. Memorials you make last until the dev server restarts.
+**Local dev uses live data.** `npm run dev` and `npm run dev:admin` read and write the real Supabase project and the real photo bucket (`alitaptap-photos`, as a remote binding, so you need to be signed in to Cloudflare with `npx cf auth login`). Memorials, messages and lights made locally are real and public, and admin changes such as switching the park layout change the live site. Test with family-only memorials and delete them afterwards. Sign-in codes arrive by email, and admin sign-in uses your real staff account and authenticator app. Both apps need their keys: `.dev.vars` (see `.dev.vars.example`) and `admin/.dev.vars` (see `admin/.dev.vars.example`). The two dev servers share the debugger port, so start the admin a few seconds after the site.
 
 | Folder or file | What it is |
 | --- | --- |
 | `src/` | The React site: pages, the 3D park (`src/park/`), English and Filipino strings (`src/locales/`) |
 | `worker/` | The Cloudflare Worker: `/api/*`, sign-in, photo uploads, share tags on memorial pages, visitor sessions, screening |
-| `shared/` | Code both halves use: places, date rules, screening rules, sample pets |
+| `shared/` | Code both halves use: places, date rules, screening rules, the seed pets |
 | `supabase/` | Database tables, access rules and API functions (migrations), and the seed data |
 | `tests/` | Vitest tests; the database tests run in PGlite, an in-process Postgres |
 | `admin/` | The admin app: its own Worker (`admin/worker/`), pages (`admin/src/`) and settings (`admin/cloudflare.config.ts`) |
 | `scripts/` | `npm run db:generate` (places and seed SQL), `npm run i18n:missing`, `npm run admin:secret` (a staff member's authenticator secret), `node scripts/og-image.ts` (share picture) |
 | `cloudflare.config.ts` | The Worker's settings and bindings: data mode, rate limiters, photo bucket, secrets |
 
-`npm run dev` and the tests use sample data (`DATA_MODE` `mock`). `npm run dev:supabase` and production builds use the real Supabase project (`DATA_MODE` `supabase`, chosen by the Vite mode in `cloudflare.config.ts`), with the keys in `.dev.vars` (see `.dev.vars.example`). The live site is the Worker `app` at https://app.alitaptap.workers.dev: deploy with `npx cf deploy --secrets-file .dev.vars.production` (git-ignored; it holds the production secrets, and `.env.production` the public Turnstile site key). Migrations go to the project with the Supabase CLI: `npx supabase@3.6.0 db push --remote=<project ref>` after `npx supabase@3.6.0 login`. Sign-in emails need the project's own email sender (SMTP), because Supabase's free plan won't change the email template otherwise; the template, which carries the 6-digit code, is `supabase/templates/sign-in-code.html`, and the code length must be 6.
+The automated tests never touch Supabase: the Worker tests run on an in-memory copy of the data (`tests/worker/support/`), switched on by `TEST_MODE`, which only the tests set. The live site is the Worker `app` at https://app.alitaptap.workers.dev: deploy with `npx cf deploy --secrets-file .dev.vars.production` (git-ignored; it holds the production secrets, and `.env.production` the public Turnstile site key). Migrations go to the project with the Supabase CLI: `npx supabase@3.6.0 db push --remote=<project ref>` after `npx supabase@3.6.0 login`. Sign-in emails need the project's own email sender (SMTP), because Supabase's free plan won't change the email template otherwise; the template, which carries the 6-digit code, is `supabase/templates/sign-in-code.html`, and the code length must be 6.
 
 ### Making a memorial
 
@@ -79,7 +79,7 @@ The owner invites family from the Family button on their memorial (`/family/<slu
 - **Inviting.** The owner types a relative's email and gets a link (`/invite/<token>`) to send them, by Messenger or any chat: the site sends no email. The link works for 14 days, only for someone who signs in with that email (the sign-in code proves the address is theirs). The database keeps only a hash of the link's token, so the link is shown once; "New link" makes another and the old one stops working. Up to 20 people per memorial.
 - **What family can do.** Open the memorial even when it is family-only, held for review or taken down; hide messages on it; see it in "Your memorials" with a Family badge. Only the owner changes, deletes, or invites.
 - **Leaving.** The owner removes anyone or cancels an invitation; a member can leave from the memorial page. Deleting a memorial removes its family list.
-- **Trying it.** Make a family-only memorial, invite an address, copy the link, sign out, open the link and sign in with that address (the code shows on the page).
+- **Trying it.** Make a family-only memorial, invite an address, copy the link, sign out, open the link and sign in with that address (the code arrives by email).
 
 ### Date reminders
 
@@ -90,7 +90,7 @@ The owner or a family member ticks "Email me on these dates" under a memorial's 
 - **The email.** What day it is, a ready-made message to paste into Messenger, a link to the memorial, and a stop link that works without signing in (`/reminders/off/<id>?s=<signature>`), plus one-click unsubscribe headers for mail apps. English only for now. "See an example email" under the box shows the next one.
 - **Leaving.** Someone who leaves a family, or is removed, stops getting its reminders; deleting a memorial deletes them.
 - **Setup.** Set `RESEND_API_KEY` (a secret), `EMAIL_FROM` on a domain verified with Resend, and `SITE_URL` (the address for links). Without them no reminder is sent and the Worker logs why.
-- **Trying it.** In sample-data mode emails go to an in-memory outbox. To send a day's reminders now, run this in the browser console on the site: `await (await fetch('/api/dev/reminders', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({day: '2027-01-07'})})).json()`. It returns the emails, with their stop links.
+- **Trying it.** Reminders are sent by the hourly cron trigger on the deployed Worker; `npm run dev` does not run it. The Worker tests send a day's reminders into an in-memory outbox (`tests/worker/reminders.test.ts`).
 
 ### The admin app
 
@@ -103,7 +103,7 @@ Staff use a separate app, not a page of the public site: its own Worker, `admin`
 - **Memorials.** Search by name or link name, filter by state, visibility and place, and page through, newest first. One memorial shows its details, counts, messages, reports and staff history. Superadmins can take it down or publish it again, change who can see it, or delete it with its photo files. Deleting asks for the name typed out.
 - **Accounts.** Email addresses show masked (`a•••@gmail.com`); a full address shows only after a reason is given, and that is recorded. Search with a whole address to find one account. **Block** stops an account making, changing or sharing memorials (the API answers `blocked`). It can still sign in, download and delete. **Delete** removes everything the account made, then the sign-in itself through Supabase Auth. Staff cannot block or delete their own account.
 - **Activity log.** Every staff action, with who, when and the reason given, written in the same transaction as the change (`admin_audit`). The log cannot be edited, deleted or emptied, even with the service key.
-- **Running it.** `npm run dev:admin` uses sample data. `npm run dev:admin:supabase` uses the real project, with the keys in `admin/.dev.vars` (see `admin/.dev.vars.example`). To deploy: `npm run build`, then `cd admin && npx cf deploy --prebuilt --secrets-file .dev.vars.production` (the admin folder has no package.json of its own, so the deploy uses the build output), after the database migrations are pushed.
+- **Running it.** `npm run dev:admin` uses the live project, with the keys and the staff lists in `admin/.dev.vars` (see `admin/.dev.vars.example`). To deploy: `npm run build`, then `cd admin && npx cf deploy --prebuilt --secrets-file .dev.vars.production` (the admin folder has no package.json of its own, so the deploy uses the build output), after the database migrations are pushed.
 - **Caching.** Photo files keep their address for life, so browsers cache them for a day: a browser that already showed a deleted photo may keep showing it until then. Memorial data is cached at the edge for up to 15 seconds, and park pages for a minute.
 
 ### Park layouts and closed parks

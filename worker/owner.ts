@@ -1,7 +1,7 @@
 import { manilaDay } from '../shared/dates.ts';
 import { checkDraft, draftText } from '../shared/memorial-form.ts';
 import type { User } from './auth.ts';
-import { isMock, photoUrl, type AppEnv } from './env.ts';
+import { isTestMode, photoUrl, type AppEnv } from './env.ts';
 import { apiError, json } from './http.ts';
 import { moderateImage, moderateText, type ModerationResult } from './moderation.ts';
 import { deleteKeys, photosConfigured, readPhotoFiles, readUploadForm, storeCard, storePhotos } from './photos.ts';
@@ -9,7 +9,7 @@ import { getStore, type PhotoChange } from './store.ts';
 
 /** The copy of the memorial cached for visitors (worker/api.ts, 15 seconds) goes at once. */
 async function forgetCached(env: AppEnv, origin: string, slug: string): Promise<void> {
-  if (isMock(env)) return;
+  if (isTestMode(env)) return;
   await caches.default.delete(new Request(`${origin}/api/memorials/${slug}`)).catch(() => false);
 }
 

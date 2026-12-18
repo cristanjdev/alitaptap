@@ -9,10 +9,10 @@ type Optional = Secret | 'PHOTOS' | 'AUTH_LIMITER';
 
 /**
  * The Worker's bindings, from cloudflare.config.ts. Secrets come from .dev.vars locally and
- * Worker secrets in production; any of them may be missing (mock mode needs none), so the
+ * Worker secrets in production; any of them may be missing (the tests need none), so the
  * code treats them as optional, along with the photo bucket and the sign-in rate limiter.
  */
-export type AppEnv = Omit<Env, Optional> & Partial<Pick<Env, Optional>>;
+export type AppEnv = Omit<Env, Optional> & Partial<Pick<Env, Optional>> & { TEST_MODE?: boolean };
 
 /**
  * What the data store, sign-in codes, sessions and photos need. Both Workers have these: the
@@ -20,7 +20,12 @@ export type AppEnv = Omit<Env, Optional> & Partial<Pick<Env, Optional>>;
  * take this instead of either Worker's full environment.
  */
 export interface CoreEnv {
-  DATA_MODE: string;
+  /**
+   * Set only by the automated tests (tests/worker/helpers.ts), never in cloudflare.config.ts:
+   * sign-in codes come back in the response, photos stay in memory and nothing calls Supabase,
+   * OpenAI or Resend. The site itself, local dev included, always runs on Supabase.
+   */
+  TEST_MODE?: boolean;
   SUPABASE_URL?: string;
   PHOTOS_BASE_URL?: string;
   SESSION_SECRET?: string;
@@ -29,7 +34,7 @@ export interface CoreEnv {
   PHOTOS?: R2Bucket;
 }
 
-export const isMock = (env: Pick<CoreEnv, 'DATA_MODE'>): boolean => env.DATA_MODE !== 'supabase';
+export const isTestMode = (env: Pick<CoreEnv, 'TEST_MODE'>): boolean => env.TEST_MODE === true;
 
 /**
  * Turns a storage key into a photo URL: on the bucket's public domain when PHOTOS_BASE_URL

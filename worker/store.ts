@@ -20,8 +20,7 @@ import type {
   SearchResult,
   Species,
 } from '../shared/types.ts';
-import { isMock, type CoreEnv } from './env.ts';
-import { MockStore } from './mock-store.ts';
+import type { CoreEnv } from './env.ts';
 import { SupabaseStore } from './supabase-store.ts';
 
 export type PrivateMemorial = { private: true };
@@ -160,24 +159,16 @@ export interface StoredInvite {
   expired: boolean;
 }
 
-let mock: MockStore | undefined;
-let makeMock: () => MockStore = () => new MockStore();
+let testStore: Store | null = null;
 
 /**
- * Sample-data mode keeps one store per Worker. The admin app's Worker swaps in its own sample
- * store (with the staff methods) before the first request, so both see the same data in tests.
+ * The automated tests put their in-memory store here (tests/worker/support/mock-store.ts). The site
+ * itself, local dev included, always reads and writes Supabase.
  */
-export function useMockStore(make: () => MockStore): void {
-  makeMock = make;
-  mock = undefined;
+export function useTestStore(store: Store | null): void {
+  testStore = store;
 }
 
 export function getStore(env: CoreEnv): Store {
-  if (isMock(env)) return (mock ??= makeMock());
-  return new SupabaseStore(env);
-}
-
-/** The sample store itself, for the admin app's Worker. Null outside sample-data mode. */
-export function getMockStore(env: CoreEnv): MockStore | null {
-  return isMock(env) ? (mock ??= makeMock()) : null;
+  return testStore ?? new SupabaseStore(env);
 }

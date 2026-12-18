@@ -8,7 +8,7 @@ import { defineConfig } from 'vite';
 // The Worker's settings live in cloudflare.config.ts. Remote bindings are off, so local
 // development never touches a Cloudflare account.
 export default defineConfig({
-  plugins: [react(), cloudflare({ remoteBindings: false })],
+  plugins: [react(), cloudflare({ remoteBindings: true })],
   optimizeDeps: {
     // Pre-bundle the lazy-loaded 3D park deps on dev startup so opening /park/* never hits 504 Outdated Optimize Dep.
     include: ['three', '@react-three/fiber'],

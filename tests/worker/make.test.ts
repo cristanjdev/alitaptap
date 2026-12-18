@@ -35,12 +35,12 @@ describe('photo files', () => {
     if (!result.ok) expect(result.response.status).toBe(413);
   });
 
-  it('holds content when OPENAI_API_KEY is missing in supabase mode, but skips in mock mode', async () => {
+  it('holds content when OPENAI_API_KEY is missing outside tests, but skips in test mode', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       expect(await moderateText(env, 'hello')).toBe('ok');
       expect(await moderateImage(env, jpeg(400, 400))).toBe('ok');
-      const prodNoKey = { ...env, DATA_MODE: 'supabase', OPENAI_API_KEY: undefined } as unknown as AppEnv;
+      const prodNoKey = { ...env, TEST_MODE: false, OPENAI_API_KEY: undefined } as unknown as AppEnv;
       expect(await moderateText(prodNoKey, 'hello')).toBe('unavailable');
       expect(await moderateImage(prodNoKey, jpeg(400, 400))).toBe('unavailable');
     } finally {

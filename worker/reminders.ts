@@ -3,7 +3,7 @@ import { withLang } from '../shared/paths.ts';
 import { consentText, nextReminder, REMINDER_HOURS } from '../shared/reminders.ts';
 import type { ReminderLink, ReminderState } from '../shared/types.ts';
 import type { User } from './auth.ts';
-import { isMock, type AppEnv } from './env.ts';
+import { isTestMode, type AppEnv } from './env.ts';
 import { apiError, json, readJson } from './http.ts';
 import { reminderEmail, type Email } from './reminder-email.ts';
 import { hmac, secretFor, timingSafeEqual } from './session.ts';
@@ -24,7 +24,7 @@ const BATCH = 100;
 // Workers Free tier's 50-subrequest limit, while clearing up to 1,200/hr (16,800/day).
 const BATCHES_PER_RUN = 12;
 
-/** Sample-data mode keeps the emails it would have sent here, newest last. */
+/** Test mode keeps the emails it would have sent here, newest last. */
 export const outbox: Email[] = [];
 
 export async function signReminder(env: AppEnv, id: string): Promise<string | null> {
@@ -91,9 +91,9 @@ export async function stopFromLink(env: AppEnv, id: string, sig: string | null):
   return json({ ok: true });
 }
 
-/** Sends through Resend's batch API. Sample-data mode keeps them in the outbox instead. */
+/** Sends through Resend's batch API. Test mode keeps them in the outbox instead. */
 async function sendBatch(env: AppEnv, emails: Email[], key: string): Promise<boolean> {
-  if (isMock(env)) {
+  if (isTestMode(env)) {
     outbox.push(...emails);
     outbox.splice(0, Math.max(0, outbox.length - 200));
     return true;
@@ -142,8 +142,8 @@ export interface RunResult {
 }
 
 /**
- * The cron job. `force` skips the 7 am to 9 pm window (sample-data mode's "send now", tests).
- * site: the address in the emails, from SITE_URL (or the request, in sample-data mode).
+ * The cron job. `force` skips the 7 am to 9 pm window (tests).
+ * site: the address in the emails, from SITE_URL (or the request, in test mode).
  */
 export async function runReminders(env: AppEnv, now: Date, site: string, force = false): Promise<RunResult> {
   const day = manilaDay(now);
@@ -184,9 +184,9 @@ export async function scheduledReminders(env: AppEnv, scheduledTime: number): Pr
   if (result.skipped === 'not_configured') console.warn('Reminders need SITE_URL and SESSION_SECRET; none sent.');
 }
 
-/** POST /api/dev/reminders {day?}: sample-data mode only, sends a day's reminders now into the outbox. */
+/** POST /api/dev/reminders {day?}: tests only, sends a day's reminders now into the outbox. */
 export async function devRunReminders(request: Request, env: AppEnv): Promise<Response> {
-  if (!isMock(env)) return apiError(404, 'not_found');
+  if (!isTestMode(env)) return apiError(404, 'not_found');
   const body = await readJson(request);
   const day = typeof body.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.day) ? body.day : manilaDay();
   // Noon in Manila on that day.

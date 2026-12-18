@@ -25,11 +25,10 @@ export default defineConfig(({ mode }) => ({
       // Staff changes: generous, but a runaway script stops.
       WRITE_LIMITER: bindings.rateLimit({ namespace: '1004', simple: { limit: 120, period: 60 } }),
       // The public site's photos, to show in the review queue and the managers, and to delete.
-      PHOTOS: bindings.r2({ name: 'alitaptap-photos' }),
-      DATA_MODE: bindings.text<'mock' | 'supabase'>(mode === 'production' || mode === 'supabase' ? 'supabase' : 'mock'),
+      PHOTOS: bindings.r2({ name: 'alitaptap-photos', dev: { remote: true } }),
       SUPABASE_URL: bindings.text<string>('https://ietywkhkxxhehjikaksa.supabase.co'),
       PHOTOS_BASE_URL: bindings.text<string>(''),
-      SITE_URL: bindings.text<string>(mode === 'production' || mode === 'supabase' ? 'https://app.alitaptap.workers.dev' : 'http://localhost:5173'),
+      SITE_URL: bindings.text<string>(mode === 'production' ? 'https://app.alitaptap.workers.dev' : 'http://localhost:5173'),
 
       SESSION_SECRET: bindings.secret(),
       SUPABASE_ANON_KEY: bindings.secret(),

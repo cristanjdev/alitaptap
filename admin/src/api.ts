@@ -63,11 +63,9 @@ const query = (params: Record<string, string | null | undefined>): string => {
 export const api = {
   session: () => request<StaffSession>('/api/session'),
   signIn: (email: string, password: string, totp: string) => request<{ staff: Staff }>('/api/auth/sign-in', { email, password, totp }),
-  startReset: (email: string) => request<{ sent: true; devCode?: string; devTotp?: string }>('/api/auth/reset/start', { email }),
+  startReset: (email: string) => request<{ sent: true }>('/api/auth/reset/start', { email }),
   reset: (email: string, code: string, totp: string, password: string) =>
     request<{ staff: Staff }>('/api/auth/reset', { email, code, totp, password }),
-  /** Sample-data mode only; fails elsewhere. */
-  sample: () => request<{ superadmin: string; moderator: string; password: string; totp: string }>('/api/auth/sample'),
   signOut: () => request<void>('/api/auth/sign-out', {}),
 
   stats: (days: number) => request<AdminStats>(`/api/stats?days=${days}`),

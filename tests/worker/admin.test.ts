@@ -64,8 +64,6 @@ describe('staff sign-in', () => {
     const totp = (await currentTotp(DEV_TOTP_SECRET))!;
     // No password yet: nothing signs in.
     expect((await browser.call('/api/auth/sign-in', { json: { email, password: TEST_PASSWORD, totp }, env })).status).toBe(400);
-    // With the lists set, the sample staff and the sample hints are gone.
-    expect((await browser.call('/api/auth/sample', { env })).status).toBe(404);
     expect((await browser.call('/api/auth/sign-in', { json: { email: DEV_SUPERADMIN, password: DEV_PASSWORD, totp }, env })).status).toBe(400);
 
     const sent = (await browser.call('/api/auth/reset/start', { json: { email }, env })).body as { devCode: string; devTotp: string };
@@ -124,11 +122,10 @@ describe('staff sign-in', () => {
     expect((await admin.call('/api/stats', { method: 'DELETE' })).status).toBe(405);
   });
 
-  it('shows the sample staff only in sample-data mode', async () => {
-    const sample = await new StaffBrowser().call('/api/auth/sample');
-    expect(sample.body).toMatchObject({ superadmin: DEV_SUPERADMIN, password: DEV_PASSWORD, totp: await currentTotp(DEV_TOTP_SECRET) });
-    const live = { ...adminEnv, DATA_MODE: 'supabase' } as AdminEnv;
-    expect((await new StaffBrowser().call('/api/auth/sample', { env: live })).status).toBe(404);
+  it('has no sample sign-in, and no staff without the lists outside tests', async () => {
+    const live = { ...adminEnv, TEST_MODE: false } as AdminEnv;
+    // The old sample sign-in route is gone: like any unknown route, it asks for sign-in first.
+    expect((await new StaffBrowser().call('/api/auth/sample')).status).toBe(401);
     // No lists in live mode: nobody is staff, and the answer is the same as for anyone.
     expect((await new StaffBrowser().call('/api/auth/reset/start', { json: { email: DEV_SUPERADMIN }, env: live })).body).toEqual({ sent: true });
   });

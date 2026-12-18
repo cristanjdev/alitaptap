@@ -1,5 +1,5 @@
 import { mockAccounts, mockUserId } from '../../worker/auth.ts';
-import { isMock } from '../../worker/env.ts';
+import { isTestMode } from '../../worker/env.ts';
 import { timingSafeEqual } from '../../worker/session.ts';
 import type { AdminEnv } from './env.ts';
 import { DEV_MODERATOR, DEV_SUPERADMIN } from './staff.ts';
@@ -12,14 +12,14 @@ import { DEV_MODERATOR, DEV_SUPERADMIN } from './staff.ts';
  * password from the sign-in page with an email code plus their authenticator code; nobody,
  * superadmins included, can see or set someone else's.
  *
- * In sample-data mode they live in memory (salted hashes) and are lost on restart; the sample
+ * In test mode they live in memory (salted hashes) and are lost on restart; the test
  * staff share DEV_PASSWORD.
  */
 
 export const PASSWORD_MIN = 12;
 /** Supabase hashes with bcrypt, which reads at most 72 bytes. */
 export const PASSWORD_MAX_BYTES = 72;
-/** Sample-data mode only. */
+/** Test mode only. */
 export const DEV_PASSWORD = 'sample-password';
 
 export type PasswordProblem = 'too_short' | 'too_long' | 'is_email';
@@ -37,7 +37,7 @@ export function passwordProblem(password: string, email: string): PasswordProble
 export type PasswordCheck = { id: string; email: string } | 'bad_password' | 'slow_down' | 'unavailable';
 
 // ---------------------------------------------------------------------------------------
-// Sample-data mode
+// Test mode
 // ---------------------------------------------------------------------------------------
 
 const mockPasswords = new Map<string, { salt: string; hash: string }>();
@@ -79,7 +79,7 @@ function authUrl(env: AdminEnv): string {
 /** Checks a staff member's password. Says only right or wrong, never whether the account exists. */
 export async function checkPassword(env: AdminEnv, email: string, password: string): Promise<PasswordCheck> {
   if (!password || new TextEncoder().encode(password).length > PASSWORD_MAX_BYTES) return 'bad_password';
-  if (isMock(env)) {
+  if (isTestMode(env)) {
     if (!(await mockCheck(email, password))) return 'bad_password';
     const id = await mockUserId(email);
     const now = new Date().toISOString();
@@ -123,7 +123,7 @@ export async function checkPassword(env: AdminEnv, email: string, password: stri
 
 /** Sets the password on the staff member's own account, found by an email code they just entered. */
 export async function setPassword(env: AdminEnv, id: string, email: string, password: string): Promise<'ok' | 'weak_password' | 'unavailable'> {
-  if (isMock(env)) {
+  if (isTestMode(env)) {
     await mockSet(email, password);
     return 'ok';
   }

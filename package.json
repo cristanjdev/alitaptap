@@ -9,9 +9,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "dev:supabase": "vite --mode supabase",
     "dev:admin": "vite --config admin/vite.config.ts",
-    "dev:admin:supabase": "vite --config admin/vite.config.ts --mode supabase",
     "build": "vite build && vite build --config admin/vite.config.ts",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.node.json",

@@ -1,5 +1,5 @@
 import type { Staff, StaffRole } from '../../shared/admin.ts';
-import { isMock } from '../../worker/env.ts';
+import { isTestMode } from '../../worker/env.ts';
 import { hmac, readCookie, secretFor, timingSafeEqual } from '../../worker/session.ts';
 import type { AdminEnv } from './env.ts';
 
@@ -10,13 +10,13 @@ import type { AdminEnv } from './env.ts';
  * can make themselves staff, and removing a line takes effect on the next request: the role
  * is looked up again every time, never trusted from the cookie.
  *
- * In sample-data mode with both lists empty, admin@example.com is a superadmin and
- * moderator@example.com a moderator, and the sign-in page shows their codes.
+ * In test mode with both lists empty, admin@example.com is a superadmin and
+ * moderator@example.com a moderator.
  */
 
 export const DEV_SUPERADMIN = 'admin@example.com';
 export const DEV_MODERATOR = 'moderator@example.com';
-/** Sample-data mode only. Base32, 20 bytes. */
+/** Test mode only. Base32, 20 bytes. */
 export const DEV_TOTP_SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 
 export const STAFF_COOKIE = 'alt_staff';
@@ -46,8 +46,8 @@ function parse(list: string | undefined): Map<string, string> {
 /** The staff member's role and authenticator secret; superadmin wins if listed in both. */
 export function staffEntry(env: AdminEnv, email: string): { role: StaffRole; secret: string } | null {
   const empty = !env.SUPERADMINS?.trim() && !env.MODERATORS?.trim();
-  const supers = empty && isMock(env) ? new Map([[DEV_SUPERADMIN, DEV_TOTP_SECRET]]) : parse(env.SUPERADMINS);
-  const mods = empty && isMock(env) ? new Map([[DEV_MODERATOR, DEV_TOTP_SECRET]]) : parse(env.MODERATORS);
+  const supers = empty && isTestMode(env) ? new Map([[DEV_SUPERADMIN, DEV_TOTP_SECRET]]) : parse(env.SUPERADMINS);
+  const mods = empty && isTestMode(env) ? new Map([[DEV_MODERATOR, DEV_TOTP_SECRET]]) : parse(env.MODERATORS);
   const key = email.toLowerCase();
   const superSecret = supers.get(key);
   if (superSecret) return { role: 'superadmin', secret: superSecret };

@@ -1,4 +1,4 @@
-import { isMock, type AppEnv, type CoreEnv } from './env.ts';
+import { isTestMode, type AppEnv, type CoreEnv } from './env.ts';
 import { apiError, clientIp, readJson } from './http.ts';
 
 /**
@@ -20,12 +20,12 @@ export interface Session {
 
 export function secretFor(env: CoreEnv): string | null {
   if (env.SESSION_SECRET && env.SESSION_SECRET.length >= 16) return env.SESSION_SECRET;
-  return isMock(env) ? DEV_SECRET : null;
+  return isTestMode(env) ? DEV_SECRET : null;
 }
 
-/** Turnstile is required unless we're in mock mode with no secret configured. */
+/** Turnstile is required unless we're in test mode with no secret configured. */
 export function turnstileRequired(env: AppEnv): boolean {
-  return Boolean(env.TURNSTILE_SECRET) || !isMock(env);
+  return Boolean(env.TURNSTILE_SECRET) || !isTestMode(env);
 }
 
 export async function hmac(secret: string, message: string): Promise<string> {

@@ -107,7 +107,7 @@ export const api = {
 
   me: () => request<Me>('/api/me'),
   myMemorials: () => request<OwnPet[]>('/api/me/memorials'),
-  /** Sending a code needs a visitor session, like other writes; devCode comes back in sample-data mode only. */
+  /** Sending a code needs a visitor session, like other writes; devCode comes back only in the Worker tests. */
   startSignIn: (email: string) => write<{ sent: true; devCode?: string }>('/api/auth/start', { email }),
   verifySignIn: (email: string, code: string) =>
     request<{ user: { email: string } }>('/api/auth/verify', { method: 'POST', body: JSON.stringify({ email, code }) }),
@@ -133,7 +133,7 @@ export const api = {
   reminderLink: (id: string, sig: string) => request<ReminderLink>(`/api/reminders/${enc(id)}?s=${enc(sig)}`),
   stopReminder: (id: string, sig: string) => request<{ ok: true }>(`/api/reminders/${enc(id)}/stop?s=${enc(sig)}`, { method: 'POST' }),
 
-  /** Admins: 403 second_factor until the authenticator code is given (devCode in sample-data mode). */
+  /** Admins: 403 second_factor until the authenticator code is given (devCode only in the Worker tests). */
 
   /** Fire and forget: product analytics must never get in the visitor's way. */
   event: (name: 'share_messenger' | 'share_native' | 'copy_link' | 'qr_download', slug?: string) => {

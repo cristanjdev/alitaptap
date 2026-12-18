@@ -59,7 +59,7 @@ export async function totpAt(key: Uint8Array<ArrayBuffer>, step: number, digits 
   return String(binary % 10 ** digits).padStart(digits, '0');
 }
 
-/** The current code, for sample-data mode, where the page shows it like an email code. */
+/** The current code, for the tests. */
 export async function currentTotp(secret: string, now: number = Date.now()): Promise<string | null> {
   const key = base32Decode(secret);
   return key && key.length >= 10 ? totpAt(key, totpStep(now)) : null;

@@ -6,7 +6,7 @@ import { bindings, defineConfig, triggers } from 'cf/config';
  * paths in `runWorkerFirst` run the Worker first; every other request is a free static-asset
  * hit, and unknown paths get index.html (the single-page app).
  */
-export default defineConfig(({ mode }) => ({
+export default defineConfig(() => ({
   worker: {
     // The Worker's name is the first part of its free address: app.<account subdomain>.workers.dev.
     name: 'app',
@@ -28,19 +28,13 @@ export default defineConfig(({ mode }) => ({
       // Sign-in codes: a few a minute per email and per visitor, so nobody can flood an inbox.
       AUTH_LIMITER: bindings.rateLimit({ namespace: '1002', simple: { limit: 5, period: 60 } }),
 
-      // The small and large photo copies and share cards. Local development keeps a copy of
-      // the bucket on disk; create the real one, named alitaptap-photos, with
-      // `cf r2 buckets create` or in the Cloudflare dashboard.
-      PHOTOS: bindings.r2({ name: 'alitaptap-photos' }),
+      // The small and large photo copies and share cards. Local development uses the real
+      // bucket too (dev.remote), since the memorials it saves are the live ones.
+      PHOTOS: bindings.r2({ name: 'alitaptap-photos', dev: { remote: true } }),
 
-      // "mock" serves the sample pets from memory, so the site runs with no accounts at all:
-      // `npm run dev` and the tests. "supabase" reads and writes the real database: production
-      // builds, and `npm run dev:supabase` (Vite mode "supabase") with the secrets in .dev.vars.
-      DATA_MODE: bindings.text<'mock' | 'supabase'>(mode === 'production' || mode === 'supabase' ? 'supabase' : 'mock'),
+      // The live Supabase project, for production and `npm run dev` alike (there is no sample
+      // data mode): local dev reads and writes the real memorials, with the keys in .dev.vars.
       SUPABASE_URL: bindings.text<string>('https://ietywkhkxxhehjikaksa.supabase.co'),
-      // `npm run dev` only: where the admin app's sample server tells its park layout, so this
-      // sample server follows it (worker/sample-sync.ts). Empty everywhere else, tests included.
-      SAMPLE_ADMIN_URL: bindings.text<string>(mode === 'development' ? 'http://localhost:5175/api/sample/parks' : ''),
       // Public address of the photo bucket (its custom domain, such as https://photos.example).
       // Empty: the Worker serves photos itself at /api/photos. If you set a custom domain here,
       // also add its origin to connect-src in public/_headers (for share-picture fetching) and
@@ -53,7 +47,7 @@ export default defineConfig(({ mode }) => ({
       EMAIL_FROM: bindings.text<string>(''),
 
       // Secrets: set them in .dev.vars locally (see .dev.vars.example) and as Worker secrets
-      // in production. Mock mode runs without any of them; local dev only warns.
+      // in production.
       SESSION_SECRET: bindings.secret(),
       TURNSTILE_SECRET: bindings.secret(),
       OPENAI_API_KEY: bindings.secret(),

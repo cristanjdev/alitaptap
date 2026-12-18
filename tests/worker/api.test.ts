@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import './support/test-stores.ts';
 import { SAMPLE_PETS } from '../../shared/sample-data.ts';
 import type { Grove, LightResult, Memorial, MessageResult, ParkSummary, SearchResult } from '../../shared/types.ts';
 import { handleApi } from '../../worker/api.ts';
 import type { AppEnv } from '../../worker/env.ts';
 
-/** The API in sample-data mode, the way `npm run dev` runs it, minus the edge cache. */
+/** The API in test mode, on the in-memory store, minus the edge cache. */
 const env = {
-  DATA_MODE: 'mock',
+  TEST_MODE: true,
   SUPABASE_URL: '',
   PHOTOS_BASE_URL: '',
   WRITE_LIMITER: { limit: async () => ({ success: true }) },

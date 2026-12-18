@@ -1,11 +1,12 @@
 import { expect } from 'vitest';
+import './support/test-stores.ts';
 import { manilaDay } from '../../shared/dates.ts';
 import { handleApi } from '../../worker/api.ts';
 import type { AppEnv } from '../../worker/env.ts';
 
-/** Making a memorial in sample-data mode: sign-in codes come back in the response, photos stay in memory. */
+/** The Worker in test mode: sign-in codes come back in the response, photos stay in memory. */
 export const env = {
-  DATA_MODE: 'mock',
+  TEST_MODE: true,
   SUPABASE_URL: '',
   PHOTOS_BASE_URL: '',
   WRITE_LIMITER: { limit: async () => ({ success: true }) },

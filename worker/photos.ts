@@ -1,4 +1,4 @@
-import { isMock, type AppEnv, type CoreEnv } from './env.ts';
+import { isTestMode, type AppEnv, type CoreEnv } from './env.ts';
 import { apiError } from './http.ts';
 
 /**
@@ -163,7 +163,7 @@ export async function readPhotoFiles(form: FormData, options: { cardAlone?: bool
 }
 
 // ---------------------------------------------------------------------------------------
-// Storage: R2 when the PHOTOS bucket is bound, memory in sample-data mode without one.
+// Storage: R2 when the PHOTOS bucket is bound, memory in test mode without one.
 // ---------------------------------------------------------------------------------------
 
 interface Bucket {
@@ -189,7 +189,7 @@ function bucket(env: CoreEnv): Bucket | null {
       },
     };
   }
-  if (!isMock(env)) return null;
+  if (!isTestMode(env)) return null;
   return {
     async put(key, bytes) {
       memory.set(key, bytes);
@@ -255,7 +255,7 @@ export async function deleteKeys(env: CoreEnv, keys: string[], origin?: string):
   const ours = keys.filter((key) => PHOTO_KEY.test(key));
   if (!store || ours.length === 0) return;
   await store.delete(ours);
-  if (origin && !isMock(env)) {
+  if (origin && !isTestMode(env)) {
     await Promise.all(ours.map((key) => caches.default.delete(new Request(`${origin}/api/photos/${key}`))));
   }
 }
@@ -267,7 +267,7 @@ export async function deleteKeys(env: CoreEnv, keys: string[], origin?: string):
  */
 export async function servePhoto(request: Request, env: CoreEnv, ctx: ExecutionContext, key: string): Promise<Response> {
   if (!PHOTO_KEY.test(key)) return apiError(404, 'not_found');
-  const cache = isMock(env) ? null : caches.default;
+  const cache = isTestMode(env) ? null : caches.default;
   const cacheKey = new Request(new URL(request.url).toString(), { method: 'GET' });
   const hit = await cache?.match(cacheKey);
   if (hit) return hit;

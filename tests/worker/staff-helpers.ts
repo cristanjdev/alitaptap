@@ -4,14 +4,13 @@ import type { AdminEnv } from '../../admin/worker/env.ts';
 import { DEV_PASSWORD } from '../../admin/worker/passwords.ts';
 import { DEV_MODERATOR, DEV_SUPERADMIN, DEV_TOTP_SECRET } from '../../admin/worker/staff.ts';
 import { currentTotp } from '../../worker/totp.ts';
-// Importing the admin store swaps in the sample store with the staff side, before any request.
-import '../../admin/worker/store.ts';
+import './support/test-stores.ts';
 
 export const ADMIN_ORIGIN = 'http://localhost:5175';
 
-/** The admin Worker in sample-data mode: both staff lists empty, so the sample staff apply. */
+/** The admin Worker in test mode: both staff lists empty, so the test staff apply. */
 export const adminEnv = {
-  DATA_MODE: 'mock',
+  TEST_MODE: true,
   SUPABASE_URL: '',
   PHOTOS_BASE_URL: '',
   SITE_URL: 'http://localhost:5173',

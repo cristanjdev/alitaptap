@@ -1,8 +1,8 @@
-import { datesOn, manilaDay } from '../shared/dates.ts';
-import type { PetDraft } from '../shared/memorial-form.ts';
-import { newSlug } from '../shared/paths.ts';
-import { getPlace, ISLAND_PARKS, isParkCode, PARK_LAYOUTS, parkFor, parkIn, PLACES, placeName, islandParkFor, type ParkLayout } from '../shared/places.ts';
-import { materialise, SAMPLE_PETS } from '../shared/sample-data.ts';
+import { datesOn, manilaDay } from '../../../shared/dates.ts';
+import type { PetDraft } from '../../../shared/memorial-form.ts';
+import { newSlug } from '../../../shared/paths.ts';
+import { getPlace, ISLAND_PARKS, isParkCode, PARK_LAYOUTS, parkFor, parkIn, PLACES, placeName, islandParkFor, type ParkLayout } from '../../../shared/places.ts';
+import { materialise, SAMPLE_PETS } from '../../../shared/sample-data.ts';
 import {
   DATE_KINDS,
   GROVE_SIZE,
@@ -31,8 +31,8 @@ import {
   type SearchResult,
   type Species,
   type Visibility,
-} from '../shared/types.ts';
-import { reminderKinds } from '../shared/reminders.ts';
+} from '../../../shared/types.ts';
+import { reminderKinds } from '../../../shared/reminders.ts';
 import type {
   AcceptError,
   DueReminder,
@@ -46,7 +46,7 @@ import type {
   Store,
   StoredInvite,
   StoredMessage,
-} from './store.ts';
+} from '../../../worker/store.ts';
 
 type MessageStatus = 'visible' | 'held' | 'hidden' | 'removed';
 
@@ -367,22 +367,6 @@ export class MockStore implements Store {
 
   async setParkLayout(layout: ParkLayout): Promise<void> {
     this.layout = layout;
-  }
-
-  /** What staff control about the parks: the layout and which parks are closed. */
-  parkSettings(): SampleParkSettings {
-    return { layout: this.layout, closed: [...this.closed].toSorted() };
-  }
-
-  /**
-   * Takes on another sample store's park settings: how the public site's sample server follows
-   * the admin app's (the two dev servers keep separate sample data, see sample-sync.ts).
-   */
-  async applyParkSettings(settings: SampleParkSettings): Promise<void> {
-    if (settings.layout !== this.layout) await this.setParkLayout(settings.layout);
-    const closed = new Set(settings.closed);
-    for (const park of [...this.closed]) if (!closed.has(park)) await this.setParkOpen(park, true);
-    for (const park of closed) if (!this.closed.has(park)) await this.setParkOpen(park, false);
   }
 
   async setParkOpen(park: string, open: boolean): Promise<boolean> {
@@ -1039,10 +1023,4 @@ export class MockStore implements Store {
         lastSentOn: r.lastSentOn,
       }));
   }
-}
-
-/** The park settings staff change in the admin app. */
-export interface SampleParkSettings {
-  layout: ParkLayout;
-  closed: string[];
 }

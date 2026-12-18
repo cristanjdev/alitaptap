@@ -1,4 +1,4 @@
-import { isMock, type AppEnv, type CoreEnv } from './env.ts';
+import { isTestMode, type AppEnv, type CoreEnv } from './env.ts';
 import { apiError, json, readJson } from './http.ts';
 import { hmac, readCookie, secretFor, timingSafeEqual } from './session.ts';
 
@@ -8,7 +8,7 @@ import { hmac, readCookie, secretFor, timingSafeEqual } from './session.ts';
  * cookie, so the browser never holds a Supabase token: every database call goes through
  * the Worker, which passes the owner's id to the database functions.
  *
- * In mock mode no email is sent: the code comes back in the response so the flow can be
+ * In test mode no email is sent: the code comes back in the response so the flow can be
  * tried locally. Never in Supabase mode.
  *
  * Supabase setup: put {{ .Token }} in both the "Confirm signup" and the "Magic Link" email
@@ -101,7 +101,7 @@ export function signOut(request: Request): Response {
 }
 
 // ---------------------------------------------------------------------------------------
-// Mock mode: codes in memory, one stable made-up user per email.
+// Test mode: codes in memory, one stable made-up user per email.
 // ---------------------------------------------------------------------------------------
 
 const mockCodes = new Map<string, { code: string; expires: number; tries: number }>();
@@ -142,11 +142,11 @@ export type SendResult = { sent: true; devCode?: string } | 'slow_down' | 'unava
 export type CheckResult = User | 'bad_code' | 'slow_down' | 'unavailable';
 
 /**
- * Sends a 6-digit sign-in code to `email` (Supabase Auth; in sample-data mode the code comes
+ * Sends a 6-digit sign-in code to `email` (Supabase Auth; in test mode the code comes
  * back as devCode). Shared by the public site and the admin app.
  */
 export async function sendEmailCode(env: CoreEnv, email: string): Promise<SendResult> {
-  if (isMock(env)) {
+  if (isTestMode(env)) {
     const code = randomCode();
     mockCodes.set(email, { code, expires: Date.now() + CODE_SECONDS * 1000, tries: 0 });
     if (mockCodes.size > 1000) mockCodes.delete(mockCodes.keys().next().value!);
@@ -165,7 +165,7 @@ export async function sendEmailCode(env: CoreEnv, email: string): Promise<SendRe
 /** Checks a code sent by sendEmailCode. A code works once. */
 export async function checkEmailCode(env: CoreEnv, email: string, code: string): Promise<CheckResult> {
   if (!/^\d{6}$/.test(code)) return 'bad_code';
-  if (isMock(env)) {
+  if (isTestMode(env)) {
     const entry = mockCodes.get(email);
     if (!entry || entry.expires < Date.now() || entry.tries >= CODE_TRIES) return 'bad_code';
     entry.tries += 1;
