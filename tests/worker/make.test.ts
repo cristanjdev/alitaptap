@@ -4,7 +4,9 @@ import type { Grove, MadeMemorial, Memorial, OwnPet, SearchResult } from '../../
 import type { AppEnv } from '../../worker/env.ts';
 import { moderateImage, moderateText } from '../../worker/moderation.ts';
 import { cleanJpeg, MAX_UPLOAD_BYTES, readUploadForm } from '../../worker/photos.ts';
-import { Browser, contains, env, fullPhoto, jpeg, memorialForm, ORIGIN, today } from './helpers.ts';
+import { SupabaseError } from '../../worker/supabase-store.ts';
+import { Browser, contains, env, fullPhoto, jpeg, memorialForm, ORIGIN, PASSWORD, today } from './helpers.ts';
+import { testStore } from './support/test-stores.ts';
 
 describe('photo files', () => {
   it('drops location and every other metadata block, and keeps the image', () => {
@@ -50,7 +52,7 @@ describe('photo files', () => {
 });
 
 describe('signing in', () => {
-  it('sends a one-time code and signs in with it, once', async () => {
+  it('registers with a password and a one-time code, once', async () => {
     const browser = new Browser();
     const early = await browser.call('/api/auth/start', { method: 'POST', json: { email: 'ana@example.com' } });
     expect(early).toMatchObject({ status: 401, body: { error: 'session_required' } });
@@ -62,14 +64,51 @@ describe('signing in', () => {
     expect(code).toMatch(/^\d{6}$/);
 
     const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, '0');
-    expect((await browser.call('/api/auth/verify', { method: 'POST', json: { email: 'ana@example.com', code: wrong } })).status).toBe(400);
-    const ok = await browser.call('/api/auth/verify', { method: 'POST', json: { email: 'ana@example.com', code } });
+    expect((await browser.call('/api/auth/verify', { method: 'POST', json: { email: 'ana@example.com', code: wrong, password: PASSWORD } })).status).toBe(400);
+    // A password we refuse does not use the code up.
+    for (const [password, problem] of [['short', 'too_short'], ['x'.repeat(73), 'too_long'], ['ana@example.com', 'is_email']]) {
+      expect(await browser.call('/api/auth/verify', { method: 'POST', json: { email: 'ana@example.com', code, password } })).toMatchObject({
+        status: 400, body: { error: 'weak_password', problem },
+      });
+    }
+    const ok = await browser.call('/api/auth/verify', { method: 'POST', json: { email: 'ana@example.com', code, password: PASSWORD } });
     expect(ok).toMatchObject({ status: 200, body: { user: { email: 'ana@example.com' } } });
     expect([...browser.cookies.keys()].sort()).toEqual(['alt_in', 'alt_s', 'alt_u']);
     expect((await browser.call('/api/me')).body).toEqual({ user: { email: 'ana@example.com' } });
 
-    const reused = await new Browser().call('/api/auth/verify', { method: 'POST', json: { email: 'ana@example.com', code } });
+    const reused = await new Browser().call('/api/auth/verify', { method: 'POST', json: { email: 'ana@example.com', code, password: PASSWORD } });
     expect(reused.status).toBe(400);
+  });
+
+  it('signs in with the password alone from then on', async () => {
+    const email = 'lina@example.com';
+    await new Browser().signIn(email);
+
+    const later = new Browser();
+    const signIn = (address: string, password: string) => later.call('/api/auth/sign-in', { method: 'POST', json: { email: address, password } });
+    expect(await signIn(email, PASSWORD)).toMatchObject({ status: 401, body: { error: 'session_required' } });
+    await later.call('/api/session', { method: 'POST', json: { token: '' } });
+
+    // A wrong password and an unknown email look the same.
+    const wrong = await signIn(email, 'not the password');
+    expect(wrong).toMatchObject({ status: 400, body: { error: 'bad_password' } });
+    expect(await signIn('nobody@example.com', PASSWORD)).toEqual(wrong);
+    expect(later.cookies.has('alt_u')).toBe(false);
+
+    expect(await signIn(' Lina@Example.com ', PASSWORD)).toMatchObject({ status: 200, body: { user: { email } } });
+    expect((await later.call('/api/me')).body).toEqual({ user: { email } });
+  });
+
+  it('replaces a forgotten password with a new code', async () => {
+    const email = 'mara@example.com';
+    const browser = new Browser();
+    await browser.signIn(email);
+    const sent = await browser.call('/api/auth/start', { method: 'POST', json: { email } });
+    const { devCode: code } = sent.body as { devCode: string };
+    const fresh = 'another good one';
+    expect((await browser.call('/api/auth/verify', { method: 'POST', json: { email, code, password: fresh } })).status).toBe(200);
+    expect((await browser.call('/api/auth/sign-in', { method: 'POST', json: { email, password: PASSWORD } })).status).toBe(400);
+    expect((await browser.call('/api/auth/sign-in', { method: 'POST', json: { email, password: fresh } })).status).toBe(200);
   });
 
   it('cannot be forged', async () => {
@@ -92,6 +131,21 @@ describe('signing in', () => {
 });
 
 describe('making a memorial', () => {
+  it('asks to sign in again, and signs out, when the database does not know the account', async () => {
+    const owner = new Browser();
+    await owner.signIn('gone@example.com');
+    const spy = vi.spyOn(testStore, 'createMemorial').mockRejectedValueOnce(
+      new SupabaseError('create_memorial', 403, '{"code":"42501","message":"unknown owner"}'),
+    );
+    try {
+      const made = await owner.call('/api/memorials', { method: 'POST', form: memorialForm({ name: 'Kulot', species: 'aspin' }) });
+      expect(made).toMatchObject({ status: 401, body: { error: 'sign_in_required' } });
+      expect((await owner.call('/api/me')).body).toEqual({ user: null });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('needs a signed-in owner and our own page', async () => {
     const stranger = new Browser();
     const form = memorialForm({ name: 'Kulot', species: 'aspin' });

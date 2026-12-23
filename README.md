@@ -36,7 +36,7 @@ npm test        # database rules (in PGlite), dates, screening, the make form, p
 npm run check   # build, typecheck and tests
 ```
 
-**Local dev uses live data.** `npm run dev` and `npm run dev:admin` read and write the real Supabase project and the real photo bucket (`alitaptap-photos`, as a remote binding, so you need to be signed in to Cloudflare with `npx cf auth login`). Memorials, messages and lights made locally are real and public, and admin changes such as switching the park layout change the live site. Test with family-only memorials and delete them afterwards. Sign-in codes arrive by email, and admin sign-in uses your real staff account and authenticator app. Both apps need their keys: `.dev.vars` (see `.dev.vars.example`) and `admin/.dev.vars` (see `admin/.dev.vars.example`). The two dev servers share the debugger port, so start the admin a few seconds after the site.
+**Local dev uses live data.** `npm run dev` and `npm run dev:admin` read and write the real Supabase project and the real photo bucket (`alitaptap-photos`, as a remote binding, so you need to be signed in to Cloudflare with `npx cf auth login`). Memorials, messages and lights made locally are real and public, and admin changes such as switching the park layout change the live site. Test with family-only memorials and delete them afterwards. Sign-in codes arrive by email, and admin sign-in uses your real staff account and authenticator app. Both apps need their keys: `.dev.vars` (see `.dev.vars.example`) and `admin/.dev.vars` (see `admin/.dev.vars.example`). Each has its own debugger port (9230 for the site, 9231 for the admin), so both run at once.
 
 | Folder or file | What it is |
 | --- | --- |
@@ -53,7 +53,7 @@ The automated tests never touch Supabase: the Worker tests run on an in-memory c
 
 ### Making a memorial
 
-- **Sign-in.** Email only for now, with a 6-digit code. The Worker asks Supabase Auth to send the code and checks it, then sets its own signed cookie (`alt_u`, sent only to `/api`), so the browser never holds a Supabase token. Code requests are limited to 5 a minute per email and per visitor (`AUTH_LIMITER`).
+- **Sign-in.** Email and password. Registering takes a 6-digit emailed code once, to confirm the address; after that the password alone signs in, for 30 days at a time. A forgotten password is replaced with a new code, and so is a missing one, for accounts made when sign-in was by code only. The password (at least 8 characters) is a Supabase Auth password, stored hashed by Supabase and saved only after the code is right. The Worker checks both with Supabase, then sets its own signed cookie (`alt_u`, sent only to `/api`), so the browser never holds a Supabase token. Code requests are limited to 5 a minute per email and per visitor, and password attempts to 5 a minute per email (`AUTH_LIMITER`).
 - **Photos.** The browser crops the photo and makes three JPEG copies: 400×400 for lanterns and lists, a square up to 1200 px for the page, and the 1200×630 share picture. Redrawing drops the location and everything else phones store in photos. The Worker checks each copy's size and format, strips any metadata blocks again, and stores the copies in the R2 bucket `alitaptap-photos` (binding `PHOTOS`), served from `/api/photos/`. Locally the bucket lives in `.cloudflare/state/`. Before deploying, create it with `cf r2 buckets create alitaptap-photos`.
 - **Screening.** A name or story that the word list or OpenAI flags holds the whole memorial: only its owner sees it, marked "Waiting for a quick check". A flagged photo, or one that could not be checked, holds only the photo. A photo marked sensitive stays blurred, gets no share picture and never hangs on a lantern. Moderators decide on held memorials, photos and messages in the admin app's review queue (below).
 - **Limits.** 10 memorials per account per day.
@@ -76,10 +76,10 @@ Before sign-in works with a Supabase project:
 
 The owner invites family from the Family button on their memorial (`/family/<slug>`).
 
-- **Inviting.** The owner types a relative's email and gets a link (`/invite/<token>`) to send them, by Messenger or any chat: the site sends no email. The link works for 14 days, only for someone who signs in with that email (the sign-in code proves the address is theirs). The database keeps only a hash of the link's token, so the link is shown once; "New link" makes another and the old one stops working. Up to 20 people per memorial.
+- **Inviting.** The owner types a relative's email and gets a link (`/invite/<token>`) to send them, by Messenger or any chat: the site sends no email. The link works for 14 days, only for someone who signs in with that email (the code sent when they registered proves the address is theirs). The database keeps only a hash of the link's token, so the link is shown once; "New link" makes another and the old one stops working. Up to 20 people per memorial.
 - **What family can do.** Open the memorial even when it is family-only, held for review or taken down; hide messages on it; see it in "Your memorials" with a Family badge. Only the owner changes, deletes, or invites.
 - **Leaving.** The owner removes anyone or cancels an invitation; a member can leave from the memorial page. Deleting a memorial removes its family list.
-- **Trying it.** Make a family-only memorial, invite an address, copy the link, sign out, open the link and sign in with that address (the code arrives by email).
+- **Trying it.** Make a family-only memorial, invite an address, copy the link, sign out, open the link and create an account with that address (the code arrives by email).
 
 ### Date reminders
 

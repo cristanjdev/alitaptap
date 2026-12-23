@@ -11,7 +11,9 @@ import {
   MAX_CAMERA_PITCH,
   MIN_CAMERA_DISTANCE,
   MIN_CAMERA_PITCH,
+  RUN_SPEED,
   thirdPersonCamera,
+  WALK_SPEED,
   type ParkController,
 } from './controller.ts';
 import {
@@ -38,8 +40,8 @@ import type { NavGrid } from './navgrid.ts';
  *   around the avatar. Reduced motion moves in short steps and snaps turns.
  */
 
-const WALK_SPEED = 2.4;
-const JOG_SPEED = 3.7;
+const BASE_FOV = 62;
+const RUN_FOV_BOOST = 5;
 const KEY_TURN_SPEED = 2.0;
 const AUTO_FOLLOW_SPEED = 0.78;
 const AUTO_FOLLOW_DELAY = 1.25;
@@ -462,6 +464,22 @@ export function Player({
         }
         return;
       }
+      if (event.code === 'Digit1' || event.code === 'Digit2') {
+        if (isInteractiveControl(event.target)) return;
+        if (event.repeat) return;
+        const seat: 0 | 1 = event.code === 'Digit1' ? 0 : 1;
+        if (controller.player.seated) {
+          event.preventDefault();
+          controller.sitAt(controller.player.seated.bench, seat);
+        } else {
+          const near = nearestBench(layout, controller.player, 2.0);
+          if (near) {
+            event.preventDefault();
+            controller.sitAt(near.bench, seat);
+          }
+        }
+        return;
+      }
       if (!MOVE_KEYS.has(event.code)) return;
       // Arrow keys scroll the page unless the park has focus.
       if (event.code.startsWith('Arrow') && document.activeElement !== element) return;
@@ -523,7 +541,8 @@ export function Player({
 
     const forward = has('KeyW') + has('ArrowUp') - has('KeyS') - has('ArrowDown') + controller.input.y;
     const side = has('KeyD') - has('KeyA') + controller.input.x;
-    const speed = has('ShiftLeft') || has('ShiftRight') ? JOG_SPEED : WALK_SPEED;
+    const sprinting = Boolean(has('ShiftLeft') || has('ShiftRight'));
+    const speed = sprinting ? RUN_SPEED : WALK_SPEED;
     const manualSteer = Math.abs(forward) > 0.05 || Math.abs(side) > 0.05;
     const canAutoFollow = !draggingRef.current && !turn && manualLookCooldown.current <= 0;
 
@@ -587,7 +606,8 @@ export function Player({
           if (step >= distance - 0.01) route.current.shift();
         }
       } else {
-        const step = WALK_SPEED * dt;
+        const routeSpeed = sprinting ? RUN_SPEED : WALK_SPEED;
+        const step = routeSpeed * dt;
         if (distance > 0.1) {
           player.facing = turnToward(player.facing, pathHeading, AVATAR_TURN_SPEED * dt);
           if (canAutoFollow && distance > 0.3) {
@@ -599,8 +619,8 @@ export function Player({
           player.z = target.z;
           route.current.shift();
         } else {
-          desiredVx = (dx / distance) * WALK_SPEED;
-          desiredVz = (dz / distance) * WALK_SPEED;
+          desiredVx = (dx / distance) * routeSpeed;
+          desiredVz = (dz / distance) * routeSpeed;
         }
       }
       if (route.current.length === 0) {
@@ -673,6 +693,7 @@ export function Player({
     }
 
     player.walking = !player.seated && (moving || Math.hypot(vel.current.x, vel.current.z) > 0.2);
+    player.running = !player.seated && player.walking && sprinting;
 
     // Vertical jump arc with short input buffer for responsive consecutive hops.
     if (jumpBuffer.current > 0) {
@@ -707,10 +728,18 @@ export function Player({
       player.pitch += (targetPitch.current - player.pitch) * lookAlpha;
       player.distance += (targetDistance.current - player.distance) * zoomAlpha;
       const moveSpeed = Math.hypot(vel.current.x, vel.current.z);
-      const lead = moveSpeed > 0.1 ? (LOOK_AHEAD * Math.min(1, moveSpeed / WALK_SPEED)) / moveSpeed : 0;
+      const lead = moveSpeed > 0.1 ? (LOOK_AHEAD * Math.min(1.5, moveSpeed / WALK_SPEED)) / moveSpeed : 0;
       pivot.current.x += (player.x + vel.current.x * lead - pivot.current.x) * followAlpha;
       pivot.current.y += (desiredPivotY - pivot.current.y) * verticalAlpha;
       pivot.current.z += (player.z + vel.current.z * lead - pivot.current.z) * followAlpha;
+    }
+
+    if (camera instanceof THREE.PerspectiveCamera) {
+      const targetFov = !reducedMotion && player.running ? BASE_FOV + RUN_FOV_BOOST : BASE_FOV;
+      if (Math.abs(camera.fov - targetFov) > 0.02) {
+        camera.fov += (targetFov - camera.fov) * (reducedMotion ? 1 : 1 - Math.exp(-8 * dt));
+        camera.updateProjectionMatrix();
+      }
     }
 
     const desired = thirdPersonCamera(

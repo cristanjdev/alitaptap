@@ -1,12 +1,16 @@
+import { passwordProblem } from '../shared/passwords.ts';
 import { isTestMode, type AppEnv, type CoreEnv } from './env.ts';
 import { apiError, json, readJson } from './http.ts';
+import { checkPassword, setPassword } from './passwords.ts';
 import { hmac, readCookie, secretFor, timingSafeEqual } from './session.ts';
 
 /**
- * Owners sign in with a one-time code sent to their email (plan: "no password"). The
- * Worker asks Supabase Auth to send and check the code, then sets its own signed, HttpOnly
- * cookie, so the browser never holds a Supabase token: every database call goes through
- * the Worker, which passes the owner's id to the database functions.
+ * Owners register with an email and a password, confirmed once by a 6-digit code sent to that
+ * email, and sign in with the password from then on. A forgotten password is replaced the same
+ * way it was first set: a code, then the new one. The Worker asks Supabase Auth to send and
+ * check codes and passwords, then sets its own signed, HttpOnly cookie, so the browser never
+ * holds a Supabase token: every database call goes through the Worker, which passes the
+ * owner's id to the database functions.
  *
  * In test mode no email is sent: the code comes back in the response so the flow can be
  * tried locally. Never in Supabase mode.
@@ -197,15 +201,38 @@ export async function startSignIn(request: Request, env: AppEnv): Promise<Respon
   return json(result);
 }
 
-/** POST /api/auth/verify {email, code}: checks the code and signs the owner in. */
+/** POST /api/auth/sign-in {email, password}. One answer for a wrong password and an unknown email. */
+export async function passwordSignIn(request: Request, env: AppEnv): Promise<Response> {
+  const body = await readJson(request);
+  const email = normalizeEmail(body.email);
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!email || !password) return apiError(400, 'bad_password');
+  const result = await checkPassword(env, email, password);
+  if (result === 'slow_down') return apiError(429, 'slow_down');
+  if (result === 'unavailable') return apiError(502, 'auth_unavailable');
+  if (result === 'bad_password') return apiError(400, 'bad_password');
+  return signedIn(request, env, result);
+}
+
+/**
+ * POST /api/auth/verify {email, code, password}: registering, or replacing a forgotten
+ * password. The password is saved only once the code proves the email is theirs.
+ */
 export async function verifySignIn(request: Request, env: AppEnv): Promise<Response> {
   const body = await readJson(request);
   const email = normalizeEmail(body.email);
   const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '') : '';
   if (!email || !/^\d{6}$/.test(code)) return apiError(400, 'bad_code');
+  // Before the code is checked: a code works once, so a refused password must not use it up.
+  const password = typeof body.password === 'string' ? body.password : '';
+  const problem = passwordProblem(password, email);
+  if (problem) return apiError(400, 'weak_password', { problem });
   const result = await checkEmailCode(env, email, code);
   if (result === 'slow_down') return apiError(429, 'slow_down');
   if (result === 'unavailable') return apiError(502, 'auth_unavailable');
   if (result === 'bad_code') return apiError(400, 'bad_code');
+  const saved = await setPassword(env, result.id, result.email, password);
+  if (saved === 'weak_password') return apiError(400, 'weak_password', { problem: 'rules' });
+  if (saved === 'unavailable') return apiError(502, 'auth_unavailable');
   return signedIn(request, env, result);
 }

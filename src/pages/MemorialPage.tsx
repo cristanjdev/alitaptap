@@ -498,6 +498,8 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
                     closeLabel={t('memorial.lanternStage.close')}
                     photoViewLabel={t('memorial.lanternStage.photoView')}
                     dragHint={t('memorial.lanternStage.dragHint')}
+                    zoomInLabel={t('home.zoomIn')}
+                    zoomOutLabel={t('home.zoomOut')}
                     onFallback={() => setWebglFailed(true)}
                     onShowPhoto={() => setLanternMode('photo')}
                   />

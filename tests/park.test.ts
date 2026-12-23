@@ -10,7 +10,9 @@ import {
   JUMP_VELOCITY,
   MAX_CAMERA_PITCH,
   MIN_CAMERA_PITCH,
+  RUN_SPEED,
   thirdPersonCamera,
+  WALK_SPEED,
 } from '../src/park/controller.ts';
 import {
   BENCH_HALF_DEPTH,
@@ -165,6 +167,8 @@ describe('third-person avatar camera', () => {
     const controller = createController({ x: 0, z: 10.5, yaw: 0 });
     expect(controller.player.y).toBe(0);
     expect(controller.player.vy).toBe(0);
+    expect(controller.player.running).toBe(false);
+    expect(RUN_SPEED).toBeGreaterThan(WALK_SPEED);
     expect(JUMP_VELOCITY).toBeGreaterThan(0);
     expect(JUMP_GRAVITY).toBeGreaterThan(0);
     const grounded = thirdPersonCamera(controller.player, CAMERA_PIVOT_HEIGHT);

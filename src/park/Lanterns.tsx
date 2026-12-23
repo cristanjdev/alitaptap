@@ -34,7 +34,8 @@ const photoFragment = /* glsl */ `
 
 const BODY = new THREE.Vector3(0.5, 0.6, 0.5);
 const PHOTO_OFFSET = new THREE.Matrix4().makeTranslation(0, 0.02, BODY.z / 2 + 0.006);
-const PLAQUE_OFFSET = new THREE.Matrix4().makeTranslation(0, -0.47, 0.04);
+const PLAQUE_OFFSET = new THREE.Matrix4().makeTranslation(0, -0.47, 0.013);
+const PLAQUE_BACK_OFFSET = new THREE.Matrix4().makeTranslation(0, -0.47, 0);
 const TOP_OFFSET = new THREE.Matrix4().makeTranslation(0, BODY.y / 2 + 0.035, 0);
 const BOTTOM_OFFSET = new THREE.Matrix4().makeTranslation(0, -BODY.y / 2 - 0.025, 0);
 const WARM = new THREE.Color('#FFE2A6');
@@ -73,7 +74,9 @@ export function Lanterns({
       new THREE.MeshBasicMaterial({ map: capiz, color: '#FFFFFF', fog: false }),
       cap,
     );
-    const caps = new THREE.InstancedMesh(new THREE.BoxGeometry(0.56, 0.07, 0.56), new THREE.MeshLambertMaterial({ color: '#7A5536' }), cap * 2);
+    const woodMat = new THREE.MeshLambertMaterial({ color: '#7A5536' });
+    const caps = new THREE.InstancedMesh(new THREE.BoxGeometry(0.56, 0.07, 0.56), woodMat, cap * 2);
+    const plaqueBacks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.475, 0.128, 0.022), woodMat, cap);
     const strings = new THREE.InstancedMesh(new THREE.BoxGeometry(0.014, 1, 0.014), new THREE.MeshBasicMaterial({ color: '#E9D9B5' }), cap);
 
     const photoMaterial = new THREE.ShaderMaterial({
@@ -110,6 +113,7 @@ export function Lanterns({
     halos.renderOrder = 2;
     body.count = count;
     caps.count = count * 2;
+    plaqueBacks.count = count;
     strings.count = count;
     photos.count = count;
     plaques.count = count;
@@ -118,11 +122,11 @@ export function Lanterns({
       body.setColorAt(i, WARM);
       halos.setColorAt(i, HALO);
     }
-    for (const mesh of [body, caps, strings, photos, plaques, halos]) {
+    for (const mesh of [body, caps, plaqueBacks, strings, photos, plaques, halos]) {
       mesh.frustumCulled = false;
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     }
-    return { body, caps, strings, photos, plaques, halos, photoMaterial };
+    return { body, caps, plaqueBacks, strings, photos, plaques, halos, photoMaterial };
   }, [lanterns, count]);
 
   // Draw the atlas in the background; photos show plain capiz until it's ready.
@@ -147,7 +151,7 @@ export function Lanterns({
   useEffect(
     () => () => {
       const disposed = new Set<THREE.Material>();
-      for (const mesh of [meshes.body, meshes.caps, meshes.strings, meshes.photos, meshes.plaques, meshes.halos]) {
+      for (const mesh of [meshes.body, meshes.caps, meshes.plaqueBacks, meshes.strings, meshes.photos, meshes.plaques, meshes.halos]) {
         mesh.geometry.dispose();
         const material = mesh.material as THREE.Material & { map?: THREE.Texture | null };
         if (disposed.has(material)) continue;
@@ -183,7 +187,10 @@ export function Lanterns({
       const lantern = lanterns[i]!;
       const spot = layout.spots[lantern.slot];
       if (!spot) continue;
-      const yaw = Math.atan2(camera.position.x - spot.x, camera.position.z - spot.z);
+      // Fixed outward orientation away from the lantern's tree (facing the plaza / approach path),
+      // so lanterns stay anchored naturally in 3D space instead of rotating to follow the camera.
+      const tree = layout.trees[spot.tree];
+      const yaw = tree ? Math.atan2(spot.x - tree.x, spot.z - tree.z) : 0;
       const sway = reducedMotion ? 0 : Math.sin(t * 0.7 + i * 1.7) * 0.035;
 
       dummy.position.set(spot.x, spot.y, spot.z);
@@ -193,12 +200,13 @@ export function Lanterns({
       meshes.body.setMatrixAt(i, dummy.matrix);
       meshes.photos.setMatrixAt(i, matrix.copy(dummy.matrix).multiply(PHOTO_OFFSET));
       meshes.plaques.setMatrixAt(i, matrix.copy(dummy.matrix).multiply(PLAQUE_OFFSET));
+      meshes.plaqueBacks.setMatrixAt(i, matrix.copy(dummy.matrix).multiply(PLAQUE_BACK_OFFSET));
       meshes.caps.setMatrixAt(i * 2, matrix.copy(dummy.matrix).multiply(TOP_OFFSET));
       meshes.caps.setMatrixAt(i * 2 + 1, matrix.copy(dummy.matrix).multiply(BOTTOM_OFFSET));
 
       // The string from the branch down to the lantern's top.
       dummy.position.set(spot.x, spot.y + BODY.y / 2 + 0.42, spot.z);
-      dummy.rotation.set(0, 0, sway);
+      dummy.rotation.set(0, yaw, sway);
       dummy.scale.set(1, 0.78, 1);
       dummy.updateMatrix();
       meshes.strings.setMatrixAt(i, dummy.matrix);
@@ -218,7 +226,7 @@ export function Lanterns({
       meshes.halos.setColorAt(i, color.copy(HALO).multiplyScalar(0.55 * glow));
       meshes.body.setColorAt(i, color.copy(WARM).multiplyScalar(0.92 + 0.12 * glow));
     }
-    for (const mesh of [meshes.body, meshes.caps, meshes.strings, meshes.photos, meshes.plaques, meshes.halos]) {
+    for (const mesh of [meshes.body, meshes.caps, meshes.plaqueBacks, meshes.strings, meshes.photos, meshes.plaques, meshes.halos]) {
       mesh.instanceMatrix.needsUpdate = true;
     }
     if (meshes.halos.instanceColor) meshes.halos.instanceColor.needsUpdate = true;
@@ -229,6 +237,7 @@ export function Lanterns({
     <>
       <primitive object={meshes.strings} />
       <primitive object={meshes.caps} />
+      <primitive object={meshes.plaqueBacks} />
       <primitive object={meshes.body} />
       <primitive object={meshes.photos} />
       <primitive object={meshes.plaques} />

@@ -1,6 +1,12 @@
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { CHARACTERS, type CharacterId } from '../park/characters.ts';
 import { useT } from '../i18n.ts';
+import { useReducedMotion } from '../lib/hooks.ts';
+import type { TurntableSpinState } from './CharacterTurntable.tsx';
 import { Icon } from './Icon.tsx';
+
+/** Lazy-load Three.js multi-viewport gallery so the main bundle stays light until opened. */
+const CharacterGalleryCanvas = lazy(() => import('./CharacterTurntable.tsx'));
 
 /** Crisp mini portrait badge for each playable 3D character. */
 export function CharacterBadge({ id, size = 28 }: { id: CharacterId; size?: number }) {
@@ -68,6 +74,16 @@ export function CharacterBadge({ id, size = 28 }: { id: CharacterId; size?: numb
   );
 }
 
+function makeInitialSpins(): Record<CharacterId, TurntableSpinState> {
+  return {
+    cat: { yaw: 0.55, velocity: 0, dragging: false },
+    aspin: { yaw: 0.35, velocity: 0, dragging: false },
+    keeper: { yaw: 0.45, velocity: 0, dragging: false },
+    spirit: { yaw: 0.3, velocity: 0, dragging: false },
+    tala: { yaw: 0.42, velocity: 0, dragging: false },
+  };
+}
+
 export function CharacterPicker({
   value,
   onChange,
@@ -80,42 +96,157 @@ export function CharacterPicker({
   state?: 'open' | 'closing';
 }) {
   const { t } = useT();
+  const reducedMotion = useReducedMotion();
+  const [fallback, setFallback] = useState(false);
+  const [hoveredId, setHoveredId] = useState<CharacterId | null>(null);
+  const slotRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const spinRef = useRef<Record<CharacterId, TurntableSpinState>>(makeInitialSpins());
+  const dragRef = useRef<{ id: CharacterId; pointerId: number; lastX: number; moved: number } | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    closeBtnRef.current?.focus({ preventScroll: true });
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const step = (delta: -1 | 1) => {
+    const idx = CHARACTERS.indexOf(value);
+    const next = CHARACTERS[(idx + delta + CHARACTERS.length) % CHARACTERS.length]!;
+    onChange(next);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      step(1);
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      step(-1);
+    }
+  };
+
+  const onCardPointerDown = (id: CharacterId) => (event: PointerEvent<HTMLButtonElement>) => {
+    dragRef.current = { id, pointerId: event.pointerId, lastX: event.clientX, moved: 0 };
+    spinRef.current[id].dragging = true;
+    spinRef.current[id].velocity = 0;
+  };
+
+  const onCardPointerMove = (id: CharacterId) => (event: PointerEvent<HTMLButtonElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.id !== id || drag.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.lastX;
+    drag.lastX = event.clientX;
+    drag.moved += Math.abs(dx);
+    spinRef.current[id].yaw += dx * 0.014;
+    spinRef.current[id].velocity = dx * 0.24;
+  };
+
+  const onCardPointerUp = (id: CharacterId) => (event: PointerEvent<HTMLButtonElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.id !== id || drag.pointerId !== event.pointerId) return;
+    spinRef.current[id].dragging = false;
+    dragRef.current = null;
+    if (drag.moved < 8) {
+      onChange(id);
+    }
+  };
+
+  const onCardPointerCancel = (id: CharacterId) => () => {
+    spinRef.current[id].dragging = false;
+    dragRef.current = null;
+  };
+
   return (
     <section
-      className="park-character-picker"
+      className="park-char-overlay"
       data-state={state}
       role="dialog"
-      aria-modal="false"
+      aria-modal="true"
       aria-label={t('park.chooseCharacter')}
+      onKeyDown={onKeyDown}
     >
-      <header className="park-char-head">
-        <h2>{t('park.chooseCharacter')}</h2>
-        <button type="button" className="park-char-close" aria-label={t('park.closeCharacters')} onClick={onClose}>
-          <Icon name="close" size={16} />
+      <div className="park-char-backdrop-glow" aria-hidden="true" />
+
+      {!fallback && (
+        <Suspense fallback={null}>
+          <CharacterGalleryCanvas
+            slotRefs={slotRefs}
+            spinRef={spinRef}
+            activeId={value}
+            hoveredId={hoveredId}
+            reducedMotion={reducedMotion}
+            onFallback={() => setFallback(true)}
+          />
+        </Suspense>
+      )}
+
+      <header className="park-char-overlay-head">
+        <div>
+          <h2>{t('park.chooseCharacter')}</h2>
+          <p className="park-char-overlay-sub">{t('park.dragToRotate')}</p>
+        </div>
+        <button
+          ref={closeBtnRef}
+          type="button"
+          className="park-char-close"
+          aria-label={t('park.closeCharacters')}
+          onClick={onClose}
+        >
+          <Icon name="close" size={18} />
         </button>
       </header>
-      <ul className="park-char-list" role="radiogroup" aria-label={t('park.chooseCharacter')}>
-        {CHARACTERS.map((id) => {
+
+      <div className="park-char-columns" role="radiogroup" aria-label={t('park.chooseCharacter')}>
+        {CHARACTERS.map((id, index) => {
           const active = id === value;
           return (
-            <li key={id}>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={active}
-                className={active ? 'park-char-option active' : 'park-char-option'}
-                onClick={() => onChange(id)}
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              className={active ? 'park-char-column active' : 'park-char-column'}
+              onPointerEnter={() => setHoveredId(id)}
+              onPointerLeave={() => setHoveredId((cur) => (cur === id ? null : cur))}
+              onPointerDown={onCardPointerDown(id)}
+              onPointerMove={onCardPointerMove(id)}
+              onPointerUp={onCardPointerUp(id)}
+              onPointerCancel={onCardPointerCancel(id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onChange(id);
+                }
+              }}
+            >
+              <div
+                className="park-char-column-stage"
+                ref={(el) => {
+                  slotRefs.current[index] = el;
+                }}
               >
-                <CharacterBadge id={id} size={34} />
-                <span className="park-char-text">
-                  <span className="park-char-name">{t(`park.characters.${id}.name`)}</span>
-                  <span className="park-char-desc">{t(`park.characters.${id}.desc`)}</span>
-                </span>
-              </button>
-            </li>
+                {fallback && (
+                  <div className="park-char-fallback">
+                    <CharacterBadge id={id} size={96} />
+                  </div>
+                )}
+              </div>
+
+              <div className="park-char-column-meta">
+                <h3 className="park-char-column-name">{t(`park.characters.${id}.name`)}</h3>
+                <p className="park-char-column-desc">{t(`park.characters.${id}.desc`)}</p>
+              </div>
+            </button>
           );
         })}
-      </ul>
+      </div>
     </section>
   );
 }

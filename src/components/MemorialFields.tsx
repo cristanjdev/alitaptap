@@ -335,8 +335,10 @@ export function AboutFields({ fields, set, errorFor, today, petName }: SectionPr
               />
             </Field>
           </div>
-          {placeField}
-          {dateField('passed', t(`make.about.goneDate.${goneKey}`, { name: petName }), t('make.about.goneDateHint'))}
+          <div className="field-grid-2">
+            {placeField}
+            {dateField('passed', t(`make.about.goneDate.${goneKey}`, { name: petName }), t('make.about.goneDateHint'))}
+          </div>
           <div className="field-grid-2">
             {dateField('born', t('make.about.born'), t('make.about.bornHint'))}
             {dateField('adopted', t('make.about.adopted'), t('make.about.adoptedHint'))}
@@ -701,7 +703,7 @@ export function StoryFields({ fields, set, errorFor, petName }: SectionProps) {
       >
         <textarea
           id="make-story"
-          rows={4}
+          rows={5}
           maxLength={STORY_MAX}
           placeholder={t('make.story.placeholder', { name: petName })}
           value={fields.story}

@@ -3,16 +3,17 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { datesOn, manilaDay } from '../../shared/dates.ts';
 import { memorialPath, parkPath, withLang } from '../../shared/paths.ts';
 import { isParkCode, parkName } from '../../shared/places.ts';
-import type { Grove, Lantern, Memorial, ParkSummary } from '../../shared/types.ts';
+import type { Grove, Lantern, Memorial, OfferingKind, ParkSummary } from '../../shared/types.ts';
 import { ApiError, api, errorKey } from '../api.ts';
 import { CharacterBadge, CharacterPicker } from '../components/CharacterPicker.tsx';
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { ParkLanternFullView } from '../components/ParkLanternFullView.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { SelectPicker } from '../components/SelectPicker.tsx';
 import { useT } from '../i18n.ts';
-import { lifeYears, longDate } from '../lib/format.ts';
+import { lifeYears } from '../lib/format.ts';
 import { useAsync, useCoarsePointer, useNarrow, usePresence, useReducedMotion, useTitle } from '../lib/hooks.ts';
 import { readCharacter, saveCharacter, type CharacterId } from '../park/characters.ts';
 import { createController, type ParkController } from '../park/controller.ts';
@@ -253,6 +254,9 @@ function ParkWalk({
   const focusSlug = focus && lanterns.some((l) => l.slug === focus) ? focus : null;
   const [selected, setSelected] = useState<string | null>(focusSlug);
   const [flare, setFlare] = useState<Flare | null>(null);
+  const [sampaguitaBurst, setSampaguitaBurst] = useState<Flare | null>(null);
+  const [favouriteBurst, setFavouriteBurst] = useState<Flare | null>(null);
+  const [busyOffering, setBusyOffering] = useState<'light' | OfferingKind | null>(null);
   const [details, setDetails] = useState<Memorial | null>(null);
   const [notice, setNotice] = useState('');
   const [mapOpen, setMapOpen] = useState(false);
@@ -340,6 +344,25 @@ function ParkWalk({
   const player = controller.player;
   const nearBench = player.seated ? null : nearestBench(layout, player, 2.0);
   const activeBench = player.seated ? player.seated.bench : nearBench?.bench ?? null;
+  const seatedKey = player.seated ? `${player.seated.bench}:${player.seated.seat}` : null;
+  const [benchHudAwake, setBenchHudAwake] = useState(true);
+  const benchHudTimer = useRef<number | null>(null);
+  const scheduleBenchHudFade = () => {
+    if (benchHudTimer.current !== null) window.clearTimeout(benchHudTimer.current);
+    benchHudTimer.current = window.setTimeout(() => setBenchHudAwake(false), 2600);
+  };
+  useEffect(() => {
+    if (!seatedKey) {
+      if (benchHudTimer.current !== null) window.clearTimeout(benchHudTimer.current);
+      setBenchHudAwake(true);
+      return;
+    }
+    setBenchHudAwake(true);
+    scheduleBenchHudFade();
+    return () => {
+      if (benchHudTimer.current !== null) window.clearTimeout(benchHudTimer.current);
+    };
+  }, [seatedKey]);
   const nearby = lanterns
     .filter((l) => l.slug !== selected && layout.spots[l.slot])
     .map((l) => {
@@ -354,7 +377,18 @@ function ParkWalk({
     if (slug) {
       setPanelOpen(false);
       setCharOpen(false);
+      setMapOpen(false);
+      setNotice('');
     }
+  };
+
+  const stepLantern = (delta: -1 | 1) => {
+    if (lanterns.length < 2 || !selected) return;
+    const idx = lanterns.findIndex((l) => l.slug === selected);
+    if (idx === -1) return;
+    const next = lanterns[(idx + delta + lanterns.length) % lanterns.length]!;
+    setSelected(next.slug);
+    setNotice('');
   };
 
   const walkTo = (lantern: Lantern) => {
@@ -367,6 +401,7 @@ function ParkWalk({
   };
 
   const light = async (lantern: Lantern) => {
+    setBusyOffering('light');
     try {
       const result = await api.light(lantern.slug);
       setNotice(t(result.lit ? 'park.lit' : 'memorial.alreadyLit', { name: lantern.name }));
@@ -375,6 +410,26 @@ function ParkWalk({
       memorialCache.delete(lantern.slug);
     } catch (error) {
       setNotice(t(`errors.${errorKey(error)}`));
+    } finally {
+      setBusyOffering(null);
+    }
+  };
+
+  const offer = async (lantern: Lantern, offering: OfferingKind) => {
+    setBusyOffering(offering);
+    try {
+      const result = await api.offer(lantern.slug, offering);
+      setNotice(t(result.offered ? 'memorial.offered' : 'memorial.alreadyOffered', { name: lantern.name }));
+      if (result.offered) {
+        if (offering === 'sampaguita') setSampaguitaBurst({ slug: lantern.slug, at: Date.now() });
+        else setFavouriteBurst({ slug: lantern.slug, at: Date.now() });
+      }
+      setDetails((d) => (d && d.slug === lantern.slug ? { ...d, counts: { ...d.counts, [offering]: result.count } } : d));
+      memorialCache.delete(lantern.slug);
+    } catch (error) {
+      setNotice(t(`errors.${errorKey(error)}`));
+    } finally {
+      setBusyOffering(null);
     }
   };
 
@@ -385,7 +440,7 @@ function ParkWalk({
   return (
     <>
       <main id="main" className="park">
-        <div className="park-view">
+        <div className={charOpen ? 'park-view is-char-open' : 'park-view'}>
           <Suspense fallback={<p className="park-wait" role="status">{t('park.loading')}</p>}>
             <ParkScene
               layout={layout}
@@ -449,223 +504,101 @@ function ParkWalk({
           {coarse && !panelOpen && !selectedLantern && <Joystick controller={controller} label={t('park.joystick')} />}
 
           {activeBench !== null && !mapOpen && (!narrow || (!panelOpen && !selectedLantern)) && (
-            <div className="park-bench-bar" role="group" aria-label={t('park.benchControls')}>
-              <span className="park-bench-label">{t('park.bench')}</span>
-              <div className="park-bench-seats">
-                {([0, 1] as const).map((seat) => {
-                  const isCurrent = player.seated?.bench === activeBench && player.seated.seat === seat;
-                  return (
-                    <button
-                      key={seat}
-                      type="button"
-                      className={isCurrent ? 'park-bench-btn active' : 'park-bench-btn'}
-                      aria-pressed={isCurrent}
-                      onClick={() => controller.sitAt(activeBench, seat)}
-                    >
-                      {t('park.seatOption', { n: seat + 1 })}
-                    </button>
-                  );
-                })}
-              </div>
-              {player.seated && (
-                <button type="button" className="park-bench-stand" onClick={() => controller.standUp(false)}>
-                  {t('park.standUp')}
+            player.seated ? (
+              <div
+                className={benchHudAwake ? 'park-bench-hud' : 'park-bench-hud is-faded'}
+                role="group"
+                aria-label={t('park.benchControls')}
+                onPointerEnter={() => {
+                  if (benchHudTimer.current !== null) window.clearTimeout(benchHudTimer.current);
+                  setBenchHudAwake(true);
+                }}
+                onPointerLeave={scheduleBenchHudFade}
+                onFocus={() => {
+                  if (benchHudTimer.current !== null) window.clearTimeout(benchHudTimer.current);
+                  setBenchHudAwake(true);
+                }}
+                onBlur={scheduleBenchHudFade}
+              >
+                <div className="park-bench-hud-group">
+                  {([0, 1] as const).map((seat) => {
+                    const isCurrent = player.seated?.seat === seat;
+                    return (
+                      <button
+                        key={seat}
+                        type="button"
+                        className={isCurrent ? 'park-hud-action active' : 'park-hud-action'}
+                        aria-pressed={isCurrent}
+                        onClick={() => controller.sitAt(activeBench, seat)}
+                      >
+                        {!coarse && <kbd className="park-prompt-key is-sm">{seat + 1}</kbd>}
+                        <span className="park-prompt-label">
+                          {t('park.seatOption', { n: seat + 1 })}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  className="park-hud-action is-stand"
+                  onClick={() => controller.standUp(false)}
+                >
+                  {!coarse && <kbd className="park-prompt-key is-sm is-gold">{t('park.sitKey')}</kbd>}
+                  <span className="park-prompt-label">{t('park.standUp')}</span>
                 </button>
-              )}
-            </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="park-bench-prompt"
+                aria-label={t('park.sitAction')}
+                onClick={() => {
+                  if (nearBench) controller.sitAt(nearBench.bench, nearBench.seat);
+                }}
+              >
+                {!coarse && <kbd className="park-prompt-key">{t('park.sitKey')}</kbd>}
+                <span className="park-prompt-label">{t('park.sitAction')}</span>
+              </button>
+            )
           )}
 
-          {selectedPresence.present && modalLantern && (() => {
-            const loaded = details && details.slug === modalLantern.slug ? details : null;
-            const source = loaded ?? modalLantern;
-            const passingLabel = t(`memorial.deathWording.${loaded?.deathWording ?? 'passed_away'}`);
-            const passingDate = source.passed
-              ? longDate(source.passed, lang)
-              : source.passedYear
-                ? String(source.passedYear)
-                : '';
-            const yearsText = lifeYears(source);
-            const hasBorn = Boolean(source.born || source.bornYear);
-            const hasPassed = Boolean(source.passed || source.passedYear);
-            const yearsLabel =
-              hasBorn && hasPassed
-                ? t('make.save.years')
-                : hasBorn
-                  ? t('make.about.born')
-                  : t(`make.about.goneShort.${loaded?.deathWording === 'missing' ? 'missing' : 'passed'}`);
-            const facts: Array<{ label: string; value: string }> = [
-              loaded?.breed?.trim()
-                ? { label: t('make.about.breed'), value: loaded.breed.trim() }
-                : { label: t('make.save.kind'), value: species(modalLantern) },
-              ...(loaded?.sex ? [{ label: t('make.save.sex'), value: t(`sex.${loaded.sex}`) }] : []),
-              ...(yearsText ? [{ label: yearsLabel, value: yearsText }] : []),
-            ];
-            const lastFactWide = facts.length % 2 === 1;
-            const favouriteText = loaded?.favourite
-              ? loaded.favouriteLabel || t(`make.story.favourites.${loaded.favourite}`)
-              : loaded?.favouriteLabel || null;
-            const recentMessages = loaded ? loaded.messages.slice(0, 3) : [];
-            return (
-              <section
-                className="park-selected-modal"
-                data-state={selectedPresence.state}
-                role="dialog"
-                aria-modal="false"
-                aria-labelledby="park-selected-name"
-              >
-                <article className="selected-card">
-                  <div className="selected-head">
-                    <div className="selected-canopy">
-                      <span className="selected-canopy-label">
-                        {todayKinds.length > 0 ? t('memorial.today') : t('park.selected')}
-                      </span>
-                      <button
-                        type="button"
-                        className="selected-close"
-                        aria-label={t('report.close')}
-                        onClick={() => setSelected(null)}
-                      >
-                        <Icon name="close" size={16} />
-                      </button>
-                    </div>
-                    <div className="selected-portrait">
-                      <div className="capiz-mini">
-                        <PetPortrait
-                          slug={modalLantern.slug}
-                          species={modalLantern.species}
-                          photo={modalLantern.photo}
-                          alt={modalLantern.photo ? t('memorial.photoAlt', { name: modalLantern.name }) : t('memorial.portraitAlt', { name: modalLantern.name, species: species(modalLantern) })}
-                          size={148}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                  <div className="selected-body">
-                    <div className="selected-identity">
-                      <h2 id="park-selected-name" className="selected-name">{modalLantern.name}</h2>
-                    </div>
+          {selectedPresence.present && modalLantern && (
+            <ParkLanternFullView
+              lantern={modalLantern}
+              details={details}
+              park={park}
+              todayKinds={todayKinds}
+              quality={quality}
+              reducedMotion={reducedMotion}
+              presenceState={selectedPresence.state}
+              notice={notice}
+              busyOffering={busyOffering}
+              flare={flare}
+              sampaguitaBurst={sampaguitaBurst}
+              favouriteBurst={favouriteBurst}
+              canStep={lanterns.length > 1}
+              onClose={() => setSelected(null)}
+              onStep={stepLantern}
+              onLight={(l) => void light(l)}
+              onOffer={(l, offering) => void offer(l, offering)}
+            />
+          )}
 
-                    {passingDate && (
-                      <div className="make-preview-inscription">
-                        <span className="make-preview-inscription-label">{passingLabel}</span>
-                        <span className="make-preview-inscription-date">{passingDate}</span>
-                      </div>
-                    )}
-
-                    {loaded?.story && (
-                      <p className="make-preview-story selected-story-plain">“{loaded.story}”</p>
-                    )}
-
-                    {facts.length > 0 && (
-                      <div className="make-preview-facts">
-                        {facts.map((fact, idx) => (
-                          <div
-                            key={fact.label}
-                            className={lastFactWide && idx === facts.length - 1 ? 'make-preview-fact wide' : 'make-preview-fact'}
-                          >
-                            <span className="make-preview-fact-label">{fact.label}</span>
-                            <span className="make-preview-fact-value">{fact.value}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {todayKinds.length > 0 && (
-                      <div className="selected-today">
-                        <p className="selected-today-title">
-                          <GoldDot />
-                          <span>{t('dates.petDate', { name: modalLantern.name, date: t(`dates.${todayKinds[0]!}`) })}</span>
-                        </p>
-                        <p className="selected-today-body">{t('memorial.todayBody', { name: modalLantern.name })}</p>
-                      </div>
-                    )}
-
-                    {loaded && (
-                      <div className={loaded.counts.sampaguita > 0 ? 'selected-stats three' : 'selected-stats'}>
-                        <div className="selected-stat">
-                          <span className="selected-stat-value">{loaded.counts.lights}</span>
-                          <span className="selected-stat-label">
-                            {t('counts.lights', { count: loaded.counts.lights }).replace(/^\d+\s*/, '')}
-                          </span>
-                        </div>
-                        <div className="selected-stat">
-                          <span className="selected-stat-value">{loaded.counts.messages}</span>
-                          <span className="selected-stat-label">
-                            {t('counts.messages', { count: loaded.counts.messages }).replace(/^\d+\s*/, '')}
-                          </span>
-                        </div>
-                        {loaded.counts.sampaguita > 0 && (
-                          <div className="selected-stat">
-                            <span className="selected-stat-value">{loaded.counts.sampaguita}</span>
-                            <span className="selected-stat-label">
-                              {t('counts.sampaguita', { count: loaded.counts.sampaguita }).replace(/^\d+\s*/, '')}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {favouriteText && (
-                      <div className="selected-panel">
-                        <div className="selected-detail-row">
-                          <span className="selected-detail-label">{t('memorial.favourite')}</span>
-                          <span className="selected-detail-value">{favouriteText}</span>
-                        </div>
-                      </div>
-                    )}
-
-                    {loaded && (
-                      <div className="selected-messages-card">
-                        <span className="selected-detail-label">{t('memorial.messages')}</span>
-                        {recentMessages.length > 0 ? (
-                          <ul className="selected-message-list">
-                            {recentMessages.map((msg) => (
-                              <li key={msg.id} className="selected-message-item">
-                                <p className="selected-message-text">{msg.text}</p>
-                                <span className="selected-message-author">— {msg.name || t('memorial.anonymous')}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="selected-messages-empty">{t('memorial.noMessages')}</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  <div className="selected-foot">
-                    <div className="selected-actions">
-                      <Link className="btn btn-gold" to={memorialPath(modalLantern.slug, lang)}>
-                        {t('park.openMemorial')}
-                      </Link>
-                      <button
-                        type="button"
-                        className="btn btn-outline selected-light-btn"
-                        aria-label={t('park.lightFor', { name: modalLantern.name })}
-                        onClick={() => light(modalLantern)}
-                      >
-                        <GoldDot />
-                        {t('memorial.light')}
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              </section>
-            );
-          })()}
+          {charPresence.present && (
+            <CharacterPicker
+              value={character}
+              state={charPresence.state}
+              onChange={chooseCharacter}
+              onClose={() => {
+                setCharOpen(false);
+                charButton.current?.focus();
+              }}
+            />
+          )}
 
           {!panelOpen && (!narrow || !selectedLantern) && (
             <div className="park-dock">
-              {charPresence.present && (
-                <CharacterPicker
-                  value={character}
-                  state={charPresence.state}
-                  onChange={chooseCharacter}
-                  onClose={() => {
-                    setCharOpen(false);
-                    charButton.current?.focus();
-                  }}
-                />
-              )}
               {notice && !charOpen && (
                 <p className="park-toast" role="status" aria-live="polite">{notice}</p>
               )}
@@ -688,28 +621,26 @@ function ParkWalk({
                     <span>{t('park.lanterns', { count: lanterns.length })}</span>
                   </button>
                 )}
-                <div className="park-toolbar" role="group" aria-label={t('park.tools')}>
+                <div className={narrow ? 'park-toolbar' : 'park-toolbar is-single'} role="group" aria-label={t('park.tools')}>
                   <button
                     ref={charButton}
                     type="button"
                     className={charOpen ? 'park-tool park-char-toggle active' : 'park-tool park-char-toggle'}
                     aria-label={t('park.chooseCharacter')}
+                    title={t('park.characters.' + character + '.name')}
                     aria-expanded={charOpen}
                     onClick={() => {
                       setMapOpen(false);
                       setCharOpen((open) => !open);
                     }}
                   >
-                    <CharacterBadge id={character} size={28} />
+                    <CharacterBadge id={character} size={narrow ? 34 : 44} />
                   </button>
                   {narrow && (
                     <Link to={withLang('/', lang)} className="park-tool" aria-label={t('park.backToIslands')}>
                       <Icon name="map" />
                     </Link>
                   )}
-                  <button type="button" className="park-tool" aria-label={t('park.showList')} onClick={onList}>
-                    <Icon name="list" />
-                  </button>
                 </div>
               </div>
             </div>
@@ -827,8 +758,18 @@ function ParkWalk({
                   });
                 }}
               >
-                <span className="park-drawer-tab-pill">
-                  <Icon name={panelOpen ? 'chevron-left' : 'chevron-right'} size={18} />
+                <span className="park-drawer-tab-pill" aria-hidden="true">
+                  <svg className="park-drawer-arch" viewBox="0 0 25 88" preserveAspectRatio="none">
+                    <path
+                      className="arch-fill"
+                      d="M 0,0 L 2.5,0 Q 2.5,10 11,14 L 17,17 Q 23.5,20 23.5,27 L 23.5,61 Q 23.5,68 17,71 L 11,74 Q 2.5,78 2.5,88 L 0,88 Z"
+                    />
+                    <path
+                      className="arch-stroke"
+                      d="M 2.5,0 Q 2.5,10 11,14 L 17,17 Q 23.5,20 23.5,27 L 23.5,61 Q 23.5,68 17,71 L 11,74 Q 2.5,78 2.5,88"
+                    />
+                  </svg>
+                  <Icon name="chevron-right" size={15} />
                 </span>
               </button>
             )}

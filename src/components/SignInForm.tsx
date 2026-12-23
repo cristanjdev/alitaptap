@@ -1,29 +1,71 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
+import { passwordProblem } from '../../shared/passwords.ts';
 import { ApiError, api, errorKey } from '../api.ts';
 import { useT } from '../i18n.ts';
 import { signInChanged } from '../lib/account.ts';
 
+/** Which form shows. "code" follows "register" and "forgot", never "sign-in". */
+export type SignInStage = 'sign-in' | 'register' | 'forgot' | 'code';
+
 /**
- * Email, then the 6-digit code from the email (plan: sign-in by email one-time code, no
- * password). Six digits typed or pasted (phones offer the code from the email or messages)
- * sign in straight away.
+ * Email and password. Registering, or replacing a forgotten password, also takes the 6-digit
+ * code from an email, once; six digits typed or pasted (phones offer the code from the email
+ * or messages) go through straight away.
  */
-export function SignInForm({ verifyLabel, onSignedIn }: { verifyLabel?: string; onSignedIn: (email: string) => void }) {
+export function SignInForm({
+  initialStage = 'sign-in',
+  verifyLabel,
+  onSignedIn,
+  onStageChange,
+}: {
+  initialStage?: Exclude<SignInStage, 'code'>;
+  /** The button that signs in, when signing in also does something else, such as saving. */
+  verifyLabel?: string;
+  onSignedIn: (email: string) => void;
+  onStageChange?: (stage: SignInStage) => void;
+}) {
   const { t } = useT();
-  const [stage, setStage] = useState<'email' | 'code'>('email');
+  const [stage, setStage] = useState<SignInStage>(initialStage);
+  // Where the code step came from, to go back to.
+  const [codeFor, setCodeFor] = useState<'register' | 'forgot'>('register');
   const [stageDir, setStageDir] = useState<'none' | 'forward' | 'backward'>('none');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [shown, setShown] = useState(false);
   const [code, setCode] = useState('');
+  const [codeFocused, setCodeFocused] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const codeInput = useRef<HTMLInputElement>(null);
+  const passwordInput = useRef<HTMLInputElement>(null);
   const emailId = useId();
+  const passwordId = useId();
+  const hintId = useId();
   const codeId = useId();
   const errorId = useId();
 
+  const updateStage = (next: SignInStage) => {
+    setStage(next);
+    onStageChange?.(next);
+  };
+
+  /** Between the forms, keeping the email but not the password. */
+  const switchTo = (next: Exclude<SignInStage, 'code'>) => {
+    setStageDir(next === 'sign-in' ? 'backward' : 'forward');
+    setPassword('');
+    setShown(false);
+    setCode('');
+    setInfo('');
+    setError('');
+    updateStage(next);
+  };
+
   const problem = (cause: unknown): string => {
-    if (cause instanceof ApiError && ['bad_email', 'bad_code', 'auth_unavailable'].includes(cause.code)) {
+    if (cause instanceof ApiError && cause.code === 'weak_password') {
+      return t(`signIn.errors.password_${String(cause.details.problem)}`);
+    }
+    if (cause instanceof ApiError && ['bad_email', 'bad_code', 'bad_password', 'auth_unavailable'].includes(cause.code)) {
       return t(`signIn.errors.${cause.code}`);
     }
     return t(`errors.${errorKey(cause)}`);
@@ -35,8 +77,11 @@ export function SignInForm({ verifyLabel, onSignedIn }: { verifyLabel?: string; 
     setError('');
     try {
       await api.startSignIn(address);
-      if (stage !== 'code') setStageDir('forward');
-      setStage('code');
+      if (stage === 'register' || stage === 'forgot') {
+        setCodeFor(stage);
+        setStageDir('forward');
+      }
+      updateStage('code');
       setCode('');
       setInfo(again ? t('signIn.resent') : t('signIn.sent', { email: address }));
       requestAnimationFrame(() => codeInput.current?.focus());
@@ -52,19 +97,46 @@ export function SignInForm({ verifyLabel, onSignedIn }: { verifyLabel?: string; 
     setBusy(true);
     setError('');
     try {
-      const result = await api.verifySignIn(email.trim(), value);
+      const result = await api.verifySignIn(email.trim(), value, password);
+      signInChanged();
+      onSignedIn(result.user.email);
+    } catch (cause) {
+      setBusy(false);
+      // The code is used up by now, so a refused password starts again from its own form.
+      if (cause instanceof ApiError && cause.code === 'weak_password') switchTo(codeFor);
+      setError(problem(cause));
+      codeInput.current?.select();
+    }
+  };
+
+  const signIn = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api.signIn(email.trim(), password);
       signInChanged();
       onSignedIn(result.user.email);
     } catch (cause) {
       setError(problem(cause));
       setBusy(false);
-      codeInput.current?.select();
+      passwordInput.current?.select();
     }
   };
 
-  const onEmail = (event: FormEvent) => {
+  const onDetails = (event: FormEvent) => {
     event.preventDefault();
-    if (!busy && email.trim()) void send(false);
+    if (busy || !email.trim() || !password) return;
+    if (stage === 'sign-in') {
+      void signIn();
+      return;
+    }
+    const refused = passwordProblem(password, email);
+    if (refused) {
+      setError(t(`signIn.errors.password_${refused}`));
+      passwordInput.current?.focus();
+      return;
+    }
+    void send(false);
   };
 
   const onCode = (event: FormEvent) => {
@@ -79,78 +151,156 @@ export function SignInForm({ verifyLabel, onSignedIn }: { verifyLabel?: string; 
         ? 'signin-form step-enter-backward'
         : 'signin-form';
 
+  const activeSlot = Math.min(code.length, 5);
+  // Mark only the field the message is about; a refused sign-in could be either.
+  const emailWrong = error === t('signIn.errors.bad_email') || error === t('signIn.errors.bad_password');
+  const passwordWrong = error !== '' && error !== t('signIn.errors.bad_email');
+
   return (
     <div className="signin">
-      {stage === 'email' ? (
-        <form key="email" className={stageClass} onSubmit={onEmail} noValidate>
-          <label className="field-label" htmlFor={emailId}>{t('signIn.email')}</label>
-          <div className="field-row">
+      {stage !== 'code' ? (
+        <form key={stage} className={stageClass} onSubmit={onDetails} noValidate>
+          <div className="signin-field">
+            <label className="field-label" htmlFor={emailId}>{t('signIn.email')}</label>
             <input
               id={emailId}
+              className="signin-input"
               type="email"
               inputMode="email"
-              autoComplete="email"
+              autoComplete="username"
               autoCapitalize="none"
               spellCheck={false}
               maxLength={254}
+              placeholder={t('signIn.emailPlaceholder')}
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              aria-invalid={error ? true : undefined}
+              aria-invalid={emailWrong || undefined}
               aria-describedby={error ? errorId : undefined}
             />
-            <button type="submit" className="btn btn-dark btn-lg" disabled={busy || !email.trim()}>
-              {busy ? t('signIn.sending') : t('signIn.send')}
-            </button>
           </div>
+          <div className="signin-field">
+            <div className="signin-label-row">
+              <label className="field-label" htmlFor={passwordId}>
+                {stage === 'forgot' ? t('signIn.newPassword') : t('signIn.password')}
+              </label>
+              {stage === 'sign-in' && (
+                <button type="button" className="signin-text-btn" disabled={busy} onClick={() => switchTo('forgot')}>
+                  {t('signIn.forgot')}
+                </button>
+              )}
+            </div>
+            <div className="signin-password">
+              <input
+                id={passwordId}
+                ref={passwordInput}
+                className="signin-input"
+                type={shown ? 'text' : 'password'}
+                autoComplete={stage === 'sign-in' ? 'current-password' : 'new-password'}
+                autoCapitalize="none"
+                spellCheck={false}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                aria-invalid={passwordWrong || undefined}
+                aria-describedby={[stage === 'sign-in' ? '' : hintId, error ? errorId : ''].filter(Boolean).join(' ') || undefined}
+              />
+              <button type="button" className="signin-text-btn" aria-pressed={shown} aria-controls={passwordId} aria-label={t('signIn.showPassword')} onClick={() => setShown((on) => !on)}>
+                {shown ? t('signIn.hide') : t('signIn.show')}
+              </button>
+            </div>
+            {stage !== 'sign-in' && <p className="signin-hint" id={hintId}>{t(`signIn.hint.${stage}`)}</p>}
+          </div>
+          {error && <p className="form-error signin-error" id={errorId} role="alert">{error}</p>}
+          <button type="submit" className="btn btn-dark btn-lg signin-submit" disabled={busy || !email.trim() || !password}>
+            {stage === 'sign-in'
+              ? busy ? t('signIn.verifying') : verifyLabel ?? t('signIn.verify')
+              : busy ? t('signIn.sending') : t(`signIn.submit.${stage}`)}
+          </button>
+          <p className="signin-switch">
+            {stage === 'sign-in' ? t('signIn.newHere') : stage === 'register' ? t('signIn.haveAccount') : t('signIn.remembered')}{' '}
+            <button type="button" className="signin-text-btn is-link" disabled={busy} onClick={() => switchTo(stage === 'sign-in' ? 'register' : 'sign-in')}>
+              {stage === 'sign-in' ? t('signIn.register') : t('signIn.title')}
+            </button>
+          </p>
         </form>
       ) : (
         <form key="code" className={stageClass} onSubmit={onCode} noValidate>
-          <p className="form-ok" role="status">{info}</p>
-          <label className="field-label" htmlFor={codeId}>{t('signIn.code')}</label>
-          <div className="field-row">
-            <input
-              id={codeId}
-              ref={codeInput}
-              className="code-input"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9]*"
-              maxLength={6}
-              value={code}
-              onChange={(event) => {
-                const digits = event.target.value.replace(/\D/g, '').slice(0, 6);
-                setCode(digits);
-                if (digits.length === 6) void verify(digits);
-              }}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? errorId : undefined}
-            />
-            <button type="submit" className="btn btn-gold btn-lg" disabled={busy || code.length !== 6}>
-              {busy ? t('signIn.verifying') : verifyLabel ?? t('signIn.verify')}
-            </button>
+          <div className="signin-sent-note" role="status">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="3" />
+              <polyline points="22,6 12,13 2,6" />
+            </svg>
+            <span>{info}</span>
           </div>
-          <p className="signin-links">
-            <button type="button" className="link-button" disabled={busy} onClick={() => void send(true)}>
+
+          <div className="signin-field">
+            <label className="field-label" htmlFor={codeId}>{t('signIn.code')}</label>
+            <div className={codeFocused ? 'otp-group is-focused' : error ? 'otp-group is-invalid' : 'otp-group'}>
+              <input
+                id={codeId}
+                ref={codeInput}
+                className="otp-native-input"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]*"
+                maxLength={6}
+                value={code}
+                onFocus={() => setCodeFocused(true)}
+                onBlur={() => setCodeFocused(false)}
+                onChange={(event) => {
+                  const digits = event.target.value.replace(/\D/g, '').slice(0, 6);
+                  setCode(digits);
+                  if (error) setError('');
+                  if (digits.length === 6) void verify(digits);
+                }}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? errorId : undefined}
+              />
+              <div className="otp-slots" aria-hidden="true">
+                {Array.from({ length: 6 }, (_, index) => {
+                  const digit = code[index] ?? '';
+                  const isActive = codeFocused && index === activeSlot;
+                  return (
+                    <span
+                      key={index}
+                      className={[
+                        'otp-slot',
+                        digit ? 'has-value' : '',
+                        isActive ? 'is-active' : '',
+                      ].filter(Boolean).join(' ')}
+                    >
+                      {digit}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {error && <p className="form-error signin-error" id={errorId} role="alert">{error}</p>}
+
+          <button type="submit" className="btn btn-dark btn-lg signin-submit" disabled={busy || code.length !== 6}>
+            {busy ? t('signIn.verifying') : verifyLabel ?? t(`signIn.confirm.${codeFor}`)}
+          </button>
+
+          <div className="signin-links">
+            <button type="button" className="signin-text-btn" disabled={busy} onClick={() => void send(true)}>
               {t('signIn.resend')}
             </button>
+            <span className="signin-sep" aria-hidden="true">·</span>
             <button
               type="button"
-              className="link-button"
+              className="signin-text-btn"
               disabled={busy}
               onClick={() => {
+                switchTo(codeFor);
                 setStageDir('backward');
-                setStage('email');
-                setCode('');
-                setInfo('');
-                setError('');
               }}
             >
               {t('signIn.otherEmail')}
             </button>
-          </p>
+          </div>
         </form>
       )}
-      <p className="form-error" id={errorId} role="alert">{error}</p>
     </div>
   );
 }

@@ -12,7 +12,7 @@ import {
   type ReportReason,
   type ReportTarget,
 } from '../shared/types.ts';
-import { clearSignIn, getUser, hasUserCookie, normalizeEmail, signOut, startSignIn, verifySignIn } from './auth.ts';
+import { clearSignIn, getUser, hasUserCookie, normalizeEmail, passwordSignIn, signOut, startSignIn, verifySignIn } from './auth.ts';
 import { isTestMode, photoUrl, type AppEnv } from './env.ts';
 import { apiError, clientIp, isSameOrigin, json, readJson } from './http.ts';
 import { createMemorial } from './make.ts';
@@ -23,6 +23,7 @@ import { deleteMemorial, editMemorial, exportData, hideMessage } from './owner.t
 import { servePhoto } from './photos.ts';
 import { getSession, startSession, turnstileRequired, visitorId } from './session.ts';
 import { getStore, type PrivateMemorial } from './store.ts';
+import { SupabaseError } from './supabase-store.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EVENT_NAMES = new Set(['share_messenger', 'share_native', 'copy_link', 'qr_download']);
@@ -257,6 +258,17 @@ async function handleWrite(request: Request, env: AppEnv, path: string): Promise
     return startSignIn(request, env);
   }
 
+  // Guessing passwords needs a visitor session too, and is limited per email and per network.
+  if (path === '/api/auth/sign-in') {
+    if (!session) return apiError(401, 'session_required', { turnstile: turnstileRequired(env) });
+    const email = normalizeEmail((await readJson(request.clone())).email);
+    if (!email) return apiError(400, 'bad_password');
+    if (!(await allow(env.WRITE_LIMITER, `ip:${ip}`)) || !(await allow(env.AUTH_LIMITER, `sign-in:${await emailKey(email)}`))) {
+      return apiError(429, 'slow_down');
+    }
+    return passwordSignIn(request, env);
+  }
+
   if (path === '/api/events') {
     if (!(await allow(env.WRITE_LIMITER, `ip:${ip}`))) return apiError(429, 'slow_down');
     const body = await readJson(request);
@@ -346,6 +358,12 @@ export async function handleApi(request: Request, env: AppEnv, ctx: ExecutionCon
     }
     return apiError(405, 'method_not_allowed');
   } catch (error) {
+    // A sign-in cookie for an account the database doesn't have (one left from an old local
+    // setup, or an account deleted meanwhile): sign out and ask to sign in again, keeping
+    // whatever the page holds, instead of failing.
+    if (error instanceof SupabaseError && error.status === 403 && error.message.includes('unknown owner')) {
+      return json({ error: 'sign_in_required' }, { status: 401, headers: clearSignIn(request) });
+    }
     console.error('API error', request.method, path, error);
     return apiError(500, 'server_error');
   }

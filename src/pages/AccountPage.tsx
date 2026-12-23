@@ -8,7 +8,7 @@ import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
-import { SignInForm } from '../components/SignInForm.tsx';
+import { SignInForm, type SignInStage } from '../components/SignInForm.tsx';
 import { useT } from '../i18n.ts';
 import { isSignedIn, signInChanged } from '../lib/account.ts';
 import { useTitle } from '../lib/hooks.ts';
@@ -26,6 +26,7 @@ export default function AccountPage() {
   const navigate = useNavigate();
   const [state, setState] = useState<State>(() => (isSignedIn() ? { status: 'loading' } : { status: 'signedOut' }));
   const [attempt, setAttempt] = useState(0);
+  const [signInStage, setSignInStage] = useState<SignInStage>('sign-in');
   // Just deleted on "Change memorial": said once, then dropped from history.
   const [deleted] = useState(() => (location.state as { deleted?: string } | null)?.deleted ?? null);
   useEffect(() => {
@@ -180,18 +181,38 @@ export default function AccountPage() {
             </div>
           </div>
         </main>
+      ) : state.status === 'signedOut' ? (
+        <main id="main" className="account-dusk-main">
+          <div className="account-dusk-fireflies" aria-hidden="true" />
+          <div className="auth-float-wrap">
+            <div className="auth-float-seal" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2l2.2 6.8L21 11l-6.8 2.2L12 20l-2.2-6.8L3 11l6.8-2.2z" />
+              </svg>
+            </div>
+            <section className="auth-card is-dusk" aria-labelledby="signin-title">
+              <h1 id="signin-title" className="page-title">
+                {signInStage === 'code'
+                  ? t('signIn.codeTitle')
+                  : signInStage === 'register'
+                    ? t('signIn.registerTitle')
+                    : signInStage === 'forgot'
+                      ? t('signIn.forgotTitle')
+                      : t('signIn.title')}
+              </h1>
+              <SignInForm
+                onStageChange={setSignInStage}
+                onSignedIn={() => {
+                  setSignInStage('sign-in');
+                  setState({ status: 'loading' });
+                }}
+              />
+            </section>
+          </div>
+        </main>
       ) : (
         <main id="main" className="page-narrow account-page">
           {state.status === 'loading' && <p className="muted" role="status">…</p>}
-
-          {state.status === 'signedOut' && (
-            <section className="auth-card" aria-labelledby="signin-title">
-              <h1 id="signin-title" className="page-title">{t('signIn.title')}</h1>
-              <p className="muted">{t('signIn.intro')}</p>
-              <SignInForm onSignedIn={() => setState({ status: 'loading' })} />
-              <p className="muted small-print">{t('signIn.later')}</p>
-            </section>
-          )}
 
           {state.status === 'error' && (
             <div className="notice">

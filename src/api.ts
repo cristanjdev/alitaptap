@@ -107,10 +107,12 @@ export const api = {
 
   me: () => request<Me>('/api/me'),
   myMemorials: () => request<OwnPet[]>('/api/me/memorials'),
-  /** Sending a code needs a visitor session, like other writes; devCode comes back only in the Worker tests. */
+  signIn: (email: string, password: string) => write<{ user: { email: string } }>('/api/auth/sign-in', { email, password }),
+  /** Emails a code, for registering or for a forgotten password (devCode comes back only in the Worker tests). */
   startSignIn: (email: string) => write<{ sent: true; devCode?: string }>('/api/auth/start', { email }),
-  verifySignIn: (email: string, code: string) =>
-    request<{ user: { email: string } }>('/api/auth/verify', { method: 'POST', body: JSON.stringify({ email, code }) }),
+  /** The code from the email, and the password to set. */
+  verifySignIn: (email: string, code: string, password: string) =>
+    request<{ user: { email: string } }>('/api/auth/verify', { method: 'POST', body: JSON.stringify({ email, code, password }) }),
   signOut: () => request<void>('/api/auth/sign-out', { method: 'POST' }),
   makeMemorial: (form: FormData) => request<MadeMemorial>('/api/memorials', { method: 'POST', body: form }),
   editMemorial: (slug: string, form: FormData) =>

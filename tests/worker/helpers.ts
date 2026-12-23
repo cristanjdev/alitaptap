@@ -41,6 +41,8 @@ export const contains = (bytes: Uint8Array, text: string): boolean =>
   new TextDecoder('latin1').decode(bytes).includes(text);
 
 /** One visitor's browser: keeps cookies between calls, the way fetch with credentials does. */
+export const PASSWORD = 'firefly lantern 7';
+
 export class Browser {
   readonly cookies = new Map<string, string>();
 
@@ -67,12 +69,13 @@ export class Browser {
     return { status: response.status, type, body: data };
   }
 
+  /** Registers (or sets a new password): the emailed code, once, and a password. */
   async signIn(email: string): Promise<void> {
     expect((await this.call('/api/session', { method: 'POST', json: { token: '' } })).status).toBe(204);
     const sent = await this.call('/api/auth/start', { method: 'POST', json: { email } });
     expect(sent.status).toBe(200);
     const code = (sent.body as { devCode: string }).devCode;
-    const verified = await this.call('/api/auth/verify', { method: 'POST', json: { email, code } });
+    const verified = await this.call('/api/auth/verify', { method: 'POST', json: { email, code, password: PASSWORD } });
     expect(verified.status).toBe(200);
   }
 }

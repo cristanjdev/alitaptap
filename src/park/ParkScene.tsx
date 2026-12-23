@@ -67,7 +67,7 @@ export default function ParkScene(props: ParkSceneProps) {
           camera.lookAt(...initialCamera.target);
         }}
       >
-        <World layout={layout} />
+        <World layout={layout} controller={controller} reducedMotion={reducedMotion} />
         <Lanterns lanterns={lanterns} layout={layout} selected={selected} flare={flare} reducedMotion={reducedMotion} />
         <Fireflies layout={layout} count={quality.fireflies} reducedMotion={reducedMotion} />
         <WalkMarker controller={controller} reducedMotion={reducedMotion} />

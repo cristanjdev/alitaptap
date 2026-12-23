@@ -9,7 +9,7 @@ export default defineConfig({
   root: import.meta.dirname,
   // Keep admin's Vite dep cache separate from the public site so running both dev servers never invalidates each other.
   cacheDir: '../node_modules/.vite-admin',
-  plugins: [react(), cloudflare({ remoteBindings: true, types: { generate: false } })],
+  plugins: [react(), cloudflare({ remoteBindings: true, inspectorPort: 9231, types: { generate: false } })],
   server: { port: 5175, strictPort: true },
   preview: { port: 5175 },
   build: { target: 'es2022' },

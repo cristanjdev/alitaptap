@@ -27,9 +27,13 @@ export interface PlayerState extends Vec2 {
   /** Third-person camera distance behind the avatar, in metres. */
   distance: number;
   walking: boolean;
+  /** True while holding Shift and moving across the island. */
+  running: boolean;
   target: Vec2 | null;
 }
 
+export const WALK_SPEED = 2.4;
+export const RUN_SPEED = 4.6;
 export const CAMERA_PIVOT_HEIGHT = 1.48;
 export const JUMP_VELOCITY = 5.4;
 export const JUMP_GRAVITY = 16.5;
@@ -88,6 +92,7 @@ export function createController(start: Vec2 & { yaw: number }): ParkController 
       facing: start.yaw,
       distance: DEFAULT_CAMERA_DISTANCE,
       walking: false,
+      running: false,
       target: null,
     },
     input: { x: 0, y: 0 },

@@ -290,19 +290,36 @@ function EditForm({ memorial, onGone }: { memorial: Memorial; onGone: () => void
   const saveLabel = saving === 'preparing' ? t('make.save.preparing') : saving === 'saving' ? t('make.save.saving') : t('edit.save');
 
   const sensitiveControl = showSensitive && (
-    <label className={sensitive ? 'sensitive-toggle on' : 'sensitive-toggle'}>
-      <input
-        type="checkbox"
-        className="visually-hidden"
-        checked={sensitive}
-        onChange={(e) => setSensitive(e.target.checked)}
-      />
-      <span className="sensitive-toggle-text">
-        <span className="sensitive-toggle-title">{t('make.photo.sensitive')}</span>
-        <span className="sensitive-toggle-hint">{t('make.photo.sensitiveHint')}</span>
-      </span>
-      <span className="sensitive-switch" aria-hidden="true" />
-    </label>
+    <div className={sensitive ? 'sensitive-row on' : 'sensitive-row'}>
+      <span className="sensitive-toggle-title" id="edit-sensitive-photo-label">{t('make.photo.sensitive')}</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={sensitive}
+        aria-labelledby="edit-sensitive-photo-label"
+        aria-describedby="edit-sensitive-photo-hint"
+        className={sensitive ? 'sensitive-seg on' : 'sensitive-seg'}
+        onClick={() => setSensitive((on) => !on)}
+      >
+        <span className="sensitive-seg-thumb" aria-hidden="true" />
+        <span className="sensitive-seg-opt" aria-hidden="true">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          {t('make.photo.sensitiveShow')}
+        </span>
+        <span className="sensitive-seg-opt" aria-hidden="true">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.8 21.8 0 0 1 5.06-5.94" />
+            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19" />
+            <line x1="1" y1="1" x2="23" y2="23" />
+          </svg>
+          {t('make.photo.sensitiveAction')}
+        </span>
+      </button>
+      <p className="sensitive-toggle-hint" id="edit-sensitive-photo-hint">{t('make.photo.sensitiveHint')}</p>
+    </div>
   );
 
   return (
@@ -347,7 +364,7 @@ function EditForm({ memorial, onGone }: { memorial: Memorial; onGone: () => void
                 <input ref={fileInput} type="file" accept="image/*" className="visually-hidden" tabIndex={-1} aria-hidden="true" onChange={(e) => void choosePhoto(e)} />
                 {mode === 'replace' && picture ? (
                   <>
-                    <PhotoCrop picture={picture} crop={crop} onChange={setCrop}>
+                    <PhotoCrop picture={picture} crop={crop} onChange={setCrop} blurred={sensitive}>
                       {Math.min(picture.width, picture.height) < SMALL_SIZE && <p className="muted small-print">{t('make.photo.small')}</p>}
                       <div className="make-photo-buttons">
                         <button type="button" className="btn btn-outline" onClick={() => fileInput.current?.click()}>

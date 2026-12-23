@@ -17,6 +17,7 @@ interface FrameState {
   y: number;
   vy: number;
   stride: number;
+  run: number;
   walkPhase: number;
   air: number;
   sit: number;
@@ -24,7 +25,7 @@ interface FrameState {
   reducedMotion: boolean;
 }
 
-interface CharacterRig {
+export interface CharacterRig {
   root: THREE.Group;
   shadow: THREE.Mesh;
   shadowMat: THREE.MeshBasicMaterial;
@@ -146,19 +147,24 @@ function buildSpiritCat(): CharacterRig {
   skull.scale.set(1.08, 0.94, 0.96);
   head.add(skull);
 
+  const ears: THREE.Group[] = [];
   for (const s of [-1, 1]) {
+    const earPivot = new THREE.Group();
+    earPivot.position.set(s * 0.13, 0.14, -0.01);
     const ear = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.17, 6), fur);
-    ear.position.set(s * 0.13, 0.19, -0.01);
+    ear.position.set(0, 0.05, 0);
     ear.rotation.z = -s * 0.22;
     const earIn = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.1, 5), innerEar);
-    earIn.position.set(s * 0.13, 0.175, -0.032);
+    earIn.position.set(0, 0.035, -0.022);
     earIn.rotation.z = -s * 0.22;
+    earPivot.add(ear, earIn);
+    ears.push(earPivot);
     const eye = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), eyeMat);
     eye.position.set(s * 0.085, 0.02, -0.185);
     const blush = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), innerEar);
     blush.scale.set(1.1, 0.55, 0.4);
     blush.position.set(s * 0.125, -0.03, -0.16);
-    head.add(ear, earIn, eye, blush);
+    head.add(earPivot, eye, blush);
   }
   const nose = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), innerEar);
   nose.position.set(0, -0.025, -0.205);
@@ -210,9 +216,10 @@ function buildSpiritCat(): CharacterRig {
     root,
     shadow,
     shadowMat,
-    animate({ t, y, vy, stride, walkPhase, air, sit, landDip, reducedMotion }) {
+    animate({ t, y, vy, stride, run, walkPhase, air, sit, landDip, reducedMotion }) {
       const jumpTilt = THREE.MathUtils.clamp(vy / 5.4, -1, 1);
-      const bob = reducedMotion ? 0 : Math.abs(Math.sin(walkPhase)) * 0.045 * stride;
+      const bobAmp = THREE.MathUtils.lerp(0.045, 0.115, run);
+      const bob = reducedMotion ? 0 : Math.abs(Math.sin(walkPhase)) * bobAmp * stride;
       const breathe = reducedMotion ? 0 : Math.sin(t * 2.1) * 0.012 * (1 - stride);
 
       // Stand on ground, or curl into the 4B loaf right on top of the bench!
@@ -220,35 +227,49 @@ function buildSpiritCat(): CharacterRig {
       const sitY = BENCH_SEAT_HEIGHT - 0.15 + breathe * 0.5;
       body.position.y = THREE.MathUtils.lerp(standY, sitY, sit);
 
+      // Feline bounding pitch while sprinting: lean forward and rock rhythmically with each bound.
+      const gallopPitch = reducedMotion ? 0 : (-0.11 + Math.cos(walkPhase) * 0.18) * run * stride;
+      const groundPitch = gallopPitch * (1 - air);
+      body.rotation.x = THREE.MathUtils.lerp(groundPitch - jumpTilt * 0.16 * air, 0, sit);
+
+      const stretch = reducedMotion ? 0 : Math.sin(walkPhase) * 0.07 * run * stride;
       torso.scale.set(
-        THREE.MathUtils.lerp(1.02, 1.16, sit),
-        THREE.MathUtils.lerp(0.86, 0.78, sit),
-        THREE.MathUtils.lerp(1.38, 1.46, sit),
+        THREE.MathUtils.lerp(1.02 - 0.04 * run, 1.16, sit),
+        THREE.MathUtils.lerp(0.86 - 0.06 * run, 0.78, sit),
+        THREE.MathUtils.lerp(1.38 + 0.14 * run + stretch, 1.46, sit),
       );
-      head.position.y = THREE.MathUtils.lerp(0.6, 0.51, sit);
-      head.rotation.x = THREE.MathUtils.lerp(-jumpTilt * 0.16 * air, 0.14, sit);
+      head.position.y = THREE.MathUtils.lerp(0.6 - 0.045 * run, 0.51, sit);
+      head.position.z = THREE.MathUtils.lerp(-0.26 - 0.06 * run, -0.26, sit);
+      head.rotation.x = THREE.MathUtils.lerp(-body.rotation.x * 0.75 - jumpTilt * 0.12 * air, 0.14, sit);
       head.rotation.y = reducedMotion ? 0 : Math.sin(t * 1.3) * 0.09 * (1 - stride);
+      for (const ear of ears) {
+        ear.rotation.x = reducedMotion ? 0 : (0.32 + Math.sin(walkPhase) * 0.08) * run * (1 - sit);
+      }
 
       paws.forEach((p, idx) => {
-        const phase = idx === 0 || idx === 3 ? walkPhase : walkPhase + Math.PI;
-        const walkRot = reducedMotion ? 0 : Math.sin(phase) * 0.55 * stride;
+        // Walk uses a diagonal trot; running blends into a feline bounding gallop (front pair vs hind pair).
+        const walkP = idx === 0 || idx === 3 ? walkPhase : walkPhase + Math.PI;
+        const gallopP = (idx < 2 ? walkPhase : walkPhase + Math.PI) + (idx % 2 === 1 ? 0.28 : 0);
+        const walkRot = reducedMotion ? 0 : Math.sin(walkP) * 0.55 * stride;
+        const gallopRot = reducedMotion ? 0 : Math.sin(gallopP) * 1.08 * stride;
+        const moveRot = THREE.MathUtils.lerp(walkRot, gallopRot, run);
         const airRot = idx < 2 ? -0.52 - jumpTilt * 0.12 : 0.52 + jumpTilt * 0.12;
-        const standRot = THREE.MathUtils.lerp(walkRot, airRot, air);
+        const standRot = THREE.MathUtils.lerp(moveRot, airRot, air);
         p.rotation.x = THREE.MathUtils.lerp(standRot, idx < 2 ? 1.35 : -1.35, sit);
         p.scale.y = THREE.MathUtils.lerp(1, 0.32, sit);
       });
 
-      tailPivot.rotation.z = reducedMotion ? 0 : Math.sin(t * (2.2 + stride * 3.2)) * (0.1 + 0.16 * stride);
-      tailPivot.rotation.x = THREE.MathUtils.lerp(0, -0.16, sit);
+      tailPivot.rotation.z = reducedMotion ? 0 : Math.sin(t * (2.2 + stride * 3.2 + run * 4.5)) * (0.1 + 0.16 * stride);
+      tailPivot.rotation.x = THREE.MathUtils.lerp(-0.48 * run * (1 - air * 0.4), -0.16, sit);
 
-      const starY = THREE.MathUtils.lerp(1.02 + y * 0.88, BENCH_SEAT_HEIGHT + 0.72, sit);
+      const starY = THREE.MathUtils.lerp(1.02 + y * 0.88 - 0.08 * run, BENCH_SEAT_HEIGHT + 0.72, sit);
       star.position.set(
         reducedMotion ? 0 : Math.sin(t * 1.2) * 0.08,
         starY + (reducedMotion ? 0 : Math.sin(t * 2.3) * 0.06),
-        -0.05,
+        -0.05 + 0.24 * run * (1 - sit),
       );
       light.position.copy(star.position);
-      const sc = reducedMotion ? 0.42 : 0.38 + Math.sin(t * 3.2) * 0.06;
+      const sc = reducedMotion ? 0.42 : 0.38 + 0.07 * run + Math.sin(t * 3.2) * 0.06;
       star.scale.set(sc, sc, 1);
     },
     dispose: makeDispose(root),
@@ -300,6 +321,7 @@ function buildAspin(): CharacterRig {
   nose.position.set(0, -0.005, -0.28);
   head.add(skull, snout, nose);
 
+  const ears: THREE.Group[] = [];
   for (const s of [-1, 1]) {
     const earBase = new THREE.Group();
     earBase.position.set(s * 0.13, 0.14, -0.02);
@@ -309,6 +331,7 @@ function buildAspin(): CharacterRig {
     earTip.position.set(s * 0.04, 0.06, -0.04);
     earTip.rotation.set(-0.95, 0, -s * 0.45);
     earBase.add(earUp, earTip);
+    ears.push(earBase);
     const eye = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), noseMat);
     eye.position.set(s * 0.075, 0.035, -0.165);
     head.add(earBase, eye);
@@ -348,36 +371,47 @@ function buildAspin(): CharacterRig {
     root,
     shadow,
     shadowMat,
-    animate({ t, y, vy, stride, walkPhase, air, sit, landDip, reducedMotion }) {
+    animate({ t, y, vy, stride, run, walkPhase, air, sit, landDip, reducedMotion }) {
       const jumpTilt = THREE.MathUtils.clamp(vy / 5.4, -1, 1);
-      const bob = reducedMotion ? 0 : Math.abs(Math.sin(walkPhase)) * 0.048 * stride;
+      const bobAmp = THREE.MathUtils.lerp(0.048, 0.125, run);
+      const bob = reducedMotion ? 0 : Math.abs(Math.sin(walkPhase)) * bobAmp * stride;
       const breathe = reducedMotion ? 0 : Math.sin(t * 2.1) * 0.01 * (1 - stride);
 
       const standY = y + (bob + breathe) * (1 - air) - landDip;
       const sitY = BENCH_SEAT_HEIGHT - 0.1 + breathe * 0.5;
       body.position.y = THREE.MathUtils.lerp(standY, sitY, sit);
-      body.rotation.x = THREE.MathUtils.lerp(-jumpTilt * 0.18 * air, 0.42, sit);
-      head.rotation.x = THREE.MathUtils.lerp(0, -0.4, sit);
+
+      const gallopPitch = reducedMotion ? 0 : (-0.09 + Math.cos(walkPhase) * 0.19) * run * stride;
+      body.rotation.x = THREE.MathUtils.lerp(gallopPitch * (1 - air) - jumpTilt * 0.18 * air, 0.42, sit);
+      head.position.z = THREE.MathUtils.lerp(-0.3 - 0.05 * run, -0.3, sit);
+      head.rotation.x = THREE.MathUtils.lerp(-body.rotation.x * 0.72, -0.4, sit);
       head.rotation.y = reducedMotion ? 0 : Math.sin(t * 1.4) * 0.1 * (1 - stride);
+      for (const ear of ears) {
+        ear.rotation.x = reducedMotion ? 0 : (0.34 + Math.sin(walkPhase - 0.4) * 0.16) * run * (1 - sit);
+      }
 
       legs.forEach((l, idx) => {
-        const phase = idx === 0 || idx === 3 ? walkPhase : walkPhase + Math.PI;
-        const walkRot = reducedMotion ? 0 : Math.sin(phase) * 0.58 * stride;
+        const walkP = idx === 0 || idx === 3 ? walkPhase : walkPhase + Math.PI;
+        const gallopP = (idx < 2 ? walkPhase : walkPhase + Math.PI) + (idx % 2 === 1 ? 0.25 : 0);
+        const walkRot = reducedMotion ? 0 : Math.sin(walkP) * 0.58 * stride;
+        const gallopRot = reducedMotion ? 0 : Math.sin(gallopP) * 1.12 * stride;
+        const moveRot = THREE.MathUtils.lerp(walkRot, gallopRot, run);
         const airRot = idx < 2 ? -0.58 : 0.58;
-        const standRot = THREE.MathUtils.lerp(walkRot, airRot, air);
+        const standRot = THREE.MathUtils.lerp(moveRot, airRot, air);
         l.rotation.x = THREE.MathUtils.lerp(standRot, idx < 2 ? -0.4 : 1.0, sit);
       });
 
-      tailPivot.rotation.z = reducedMotion ? 0 : Math.sin(t * (6.2 + stride * 5)) * 0.38;
-      const sway = reducedMotion ? 0 : Math.sin(t * 3.6 + walkPhase * 0.5) * (0.04 + 0.1 * stride);
-      lanternPivot.rotation.x = -body.rotation.x + sway;
+      tailPivot.rotation.z = reducedMotion ? 0 : Math.sin(t * (6.2 + stride * 5 + run * 6)) * (0.38 + 0.14 * run);
+      tailPivot.rotation.x = THREE.MathUtils.lerp(-0.42 * run, 0, sit);
+      const sway = reducedMotion ? 0 : Math.sin(t * 3.6 + walkPhase * 0.5) * (0.04 + 0.1 * stride + 0.14 * run);
+      lanternPivot.rotation.x = -body.rotation.x + sway + 0.22 * run * (1 - sit);
       const pulse = reducedMotion ? 0.54 : 0.52 + 0.06 * Math.sin(t * 3.1);
       lanternGlow.scale.set(pulse, pulse, 1);
 
       firefly.position.set(
         0.34 + (reducedMotion ? 0 : Math.sin(t * 1.3) * 0.09),
         THREE.MathUtils.lerp(1.02 + y * 0.85, BENCH_SEAT_HEIGHT + 0.88, sit) + (reducedMotion ? 0 : Math.sin(t * 1.9) * 0.07),
-        -0.18 + (reducedMotion ? 0 : Math.cos(t * 1.1) * 0.09),
+        -0.18 + 0.28 * run * (1 - sit) + (reducedMotion ? 0 : Math.cos(t * 1.1) * 0.09),
       );
     },
     dispose: makeDispose(root),
@@ -495,33 +529,42 @@ function buildLanternKeeper(): CharacterRig {
     root,
     shadow,
     shadowMat,
-    animate({ t, y, vy, stride, walkPhase, air, sit, landDip, reducedMotion }) {
+    animate({ t, y, vy, stride, run, walkPhase, air, sit, landDip, reducedMotion }) {
       const jumpTilt = THREE.MathUtils.clamp(vy / 5.4, -1, 1);
-      const swing = reducedMotion ? 0 : Math.sin(walkPhase) * 0.46 * stride;
-      const bob = reducedMotion ? 0 : Math.abs(Math.sin(walkPhase)) * 0.042 * stride;
+      const swingAmp = THREE.MathUtils.lerp(0.46, 0.96, run);
+      const swing = reducedMotion ? 0 : Math.sin(walkPhase) * swingAmp * stride;
+      const bobAmp = THREE.MathUtils.lerp(0.042, 0.095, run);
+      const bob = reducedMotion ? 0 : Math.abs(Math.sin(walkPhase)) * bobAmp * stride;
       const breathe = reducedMotion ? 0 : Math.sin(t * 2.1) * 0.012 * (1 - stride);
 
       const standY = y + (bob + breathe) * (1 - air) - landDip;
       const sitY = 0.13 + breathe * 0.6;
       body.position.y = THREE.MathUtils.lerp(standY, sitY, sit);
+      body.rotation.x = THREE.MathUtils.lerp(-0.22 * run * stride * (1 - air), 0, sit);
+      head.rotation.x = THREE.MathUtils.lerp(-body.rotation.x * 0.65, 0, sit);
 
+      // Bend knees dynamically on the recovery phase when running.
+      const leftKneeRun = reducedMotion ? 0 : Math.max(0, -Math.cos(walkPhase)) * -0.95 * run * stride;
+      const rightKneeRun = reducedMotion ? 0 : Math.max(0, Math.cos(walkPhase)) * -0.95 * run * stride;
       left.hip.rotation.x = THREE.MathUtils.lerp(THREE.MathUtils.lerp(swing, 0.3 + jumpTilt * 0.14, air), 1.48, sit);
       right.hip.rotation.x = THREE.MathUtils.lerp(THREE.MathUtils.lerp(-swing, -0.24 - jumpTilt * 0.12, air), 1.48, sit);
-      left.knee.rotation.x = THREE.MathUtils.lerp(-0.34 * air, -1.42, sit);
-      right.knee.rotation.x = THREE.MathUtils.lerp(-0.22 * air, -1.42, sit);
+      left.knee.rotation.x = THREE.MathUtils.lerp(THREE.MathUtils.lerp(leftKneeRun, -0.34, air), -1.42, sit);
+      right.knee.rotation.x = THREE.MathUtils.lerp(THREE.MathUtils.lerp(rightKneeRun, -0.22, air), -1.42, sit);
 
-      poncho.rotation.z = reducedMotion ? 0 : Math.sin(walkPhase) * 0.035 * stride;
-      staffArm.rotation.x = THREE.MathUtils.lerp(0.1 + swing * 0.18, 0.18, sit);
-      const sway = reducedMotion ? 0 : Math.sin(t * 2.5 + walkPhase * 0.5) * (0.035 + 0.09 * stride) * (1 - sit * 0.5) + jumpTilt * 0.08 * air;
-      lanternPivot.rotation.set(-staffArm.rotation.x + sway, 0, sway * 0.4);
+      poncho.rotation.z = reducedMotion ? 0 : Math.sin(walkPhase) * (0.035 + 0.04 * run) * stride;
+      poncho.rotation.x = THREE.MathUtils.lerp(0.14 * run * stride, 0, sit);
+      staffArm.rotation.x = THREE.MathUtils.lerp(0.1 + 0.22 * run + swing * (0.18 + 0.16 * run), 0.18, sit);
+      const sway = reducedMotion ? 0 : Math.sin(t * 2.5 + walkPhase * 0.5) * (0.035 + 0.09 * stride + 0.12 * run) * (1 - sit * 0.5) + jumpTilt * 0.08 * air;
+      lanternPivot.rotation.set(-staffArm.rotation.x - body.rotation.x + sway + 0.16 * run * (1 - sit), 0, sway * 0.4);
       const pulse = reducedMotion ? 0.74 : 0.72 + 0.08 * Math.sin(t * 3.1);
       lanternGlow.scale.set(pulse, pulse, 1);
-      shoulderCat.position.y = 0.99 + (reducedMotion ? 0 : Math.sin(t * 2.5) * 0.012);
+      shoulderCat.position.y = 0.99 - 0.025 * run + (reducedMotion ? 0 : Math.sin(t * 2.5 + walkPhase * 0.5) * (0.012 + 0.014 * run));
+      shoulderCat.rotation.x = THREE.MathUtils.lerp(-0.14 * run, 0, sit);
 
       firefly.position.set(
         -0.46 + (reducedMotion ? 0 : Math.sin(t * 1.1) * 0.12),
         THREE.MathUtils.lerp(1.44 + y * 0.85, 1.36, sit) + (reducedMotion ? 0 : Math.sin(t * 1.7 + 0.8) * 0.08),
-        0.1 + (reducedMotion ? 0 : Math.cos(t * 0.9) * 0.12),
+        0.1 + 0.28 * run * (1 - sit) + (reducedMotion ? 0 : Math.cos(t * 0.9) * 0.12),
       );
     },
     dispose: makeDispose(root),
@@ -593,21 +636,24 @@ function buildFireflySpirit(): CharacterRig {
     root,
     shadow,
     shadowMat,
-    animate({ t, y, stride, air, sit, landDip, reducedMotion }) {
-      const hover = reducedMotion ? 0 : Math.sin(t * 2.5) * 0.05;
-      const standY = y + 0.06 + hover * (1 - air) - landDip * 0.5;
+    animate({ t, y, stride, run, air, sit, landDip, reducedMotion }) {
+      const hover = reducedMotion ? 0 : Math.sin(t * (2.5 + run * 4.5)) * (0.05 + 0.03 * run);
+      const standY = y + 0.06 + 0.09 * run + hover * (1 - air) - landDip * 0.5;
       const sitY = BENCH_SEAT_HEIGHT - 0.16 + hover * 0.4;
       body.position.y = THREE.MathUtils.lerp(standY, sitY, sit);
-      body.rotation.x = THREE.MathUtils.lerp(stride * 0.15, 0.04, sit);
-      if (!reducedMotion) halo.rotation.z = t * 0.7;
+      // Swoop smoothly forward when gliding fast.
+      body.rotation.x = THREE.MathUtils.lerp(-stride * (0.12 + 0.28 * run), 0.04, sit);
+      head.rotation.x = THREE.MathUtils.lerp(-body.rotation.x * 0.65, 0, sit);
+      if (!reducedMotion) halo.rotation.z = t * (0.7 + run * 2.8);
 
-      const flapSpeed = air > 0.1 ? 15 : 2.8 + stride * 4.5;
-      const flapAmp = reducedMotion ? 0 : air > 0.1 ? 0.52 : 0.1 + stride * 0.16;
+      const flapSpeed = air > 0.1 ? 15 : 2.8 + stride * 4.5 + run * 14.5;
+      const flapAmp = reducedMotion ? 0 : air > 0.1 ? 0.52 : 0.1 + stride * 0.16 + run * 0.34;
       const flap = Math.sin(t * flapSpeed) * flapAmp;
-      wings[0]!.rotation.y = 0.42 + flap;
-      wings[1]!.rotation.y = -0.42 - flap;
-      const osc = reducedMotion ? 0.46 : 0.44 + Math.sin(t * 3.1) * 0.07;
+      wings[0]!.rotation.y = 0.42 + 0.18 * run + flap;
+      wings[1]!.rotation.y = -0.42 - 0.18 * run - flap;
+      const osc = reducedMotion ? 0.46 : 0.44 + 0.12 * run + Math.sin(t * (3.1 + run * 4)) * 0.07;
       orb.scale.set(osc, osc, 1);
+      orb.position.z = -0.34 - 0.08 * run;
     },
     dispose: makeDispose(root),
   };
@@ -714,38 +760,46 @@ function buildLittleTala(): CharacterRig {
     root,
     shadow,
     shadowMat,
-    animate({ t, y, vy, stride, walkPhase, air, sit, landDip, reducedMotion }) {
+    animate({ t, y, vy, stride, run, walkPhase, air, sit, landDip, reducedMotion }) {
       const jumpTilt = THREE.MathUtils.clamp(vy / 5.4, -1, 1);
-      const swing = reducedMotion ? 0 : Math.sin(walkPhase) * 0.54 * stride;
-      const bob = reducedMotion ? 0 : Math.abs(Math.sin(walkPhase)) * 0.05 * stride;
+      const swingAmp = THREE.MathUtils.lerp(0.54, 1.04, run);
+      const swing = reducedMotion ? 0 : Math.sin(walkPhase) * swingAmp * stride;
+      const bobAmp = THREE.MathUtils.lerp(0.05, 0.1, run);
+      const bob = reducedMotion ? 0 : Math.abs(Math.sin(walkPhase)) * bobAmp * stride;
       const breathe = reducedMotion ? 0 : Math.sin(t * 2.2) * 0.01 * (1 - stride);
 
       const standY = y + (bob + breathe) * (1 - air) - landDip;
       const sitY = BENCH_SEAT_HEIGHT - 0.26 + breathe * 0.5;
       body.position.y = THREE.MathUtils.lerp(standY, sitY, sit);
+      body.rotation.x = THREE.MathUtils.lerp(-0.2 * run * stride * (1 - air), 0, sit);
+      head.rotation.x = THREE.MathUtils.lerp(-body.rotation.x * 0.65, 0, sit);
 
       legs[0]!.rotation.x = THREE.MathUtils.lerp(THREE.MathUtils.lerp(swing, 0.36 + jumpTilt * 0.14, air), 1.45, sit);
       legs[1]!.rotation.x = THREE.MathUtils.lerp(THREE.MathUtils.lerp(-swing, -0.28 - jumpTilt * 0.12, air), 1.45, sit);
-      head.rotation.z = reducedMotion ? 0 : Math.sin(walkPhase * 0.5) * 0.045 * stride;
+      head.rotation.z = reducedMotion ? 0 : Math.sin(walkPhase * 0.5) * (0.045 + 0.05 * run) * stride;
+      bag.rotation.z = 0.18 + (reducedMotion ? 0 : Math.sin(walkPhase) * 0.18 * run * stride);
+      rightArm.rotation.x = THREE.MathUtils.lerp(0.48 + 0.24 * run - swing * 0.32 * run, 0.48, sit);
 
-      const sway = reducedMotion ? 0 : Math.sin(t * 3 + walkPhase * 0.5) * (0.04 + 0.11 * stride) * (1 - sit * 0.5);
-      jarPivot.rotation.set(-0.48 + sway, 0, sway * 0.4);
+      const sway = reducedMotion ? 0 : Math.sin(t * 3 + walkPhase * 0.5) * (0.04 + 0.11 * stride + 0.16 * run) * (1 - sit * 0.5);
+      jarPivot.rotation.set(-rightArm.rotation.x - body.rotation.x + sway + 0.18 * run * (1 - sit), 0, sway * 0.4);
       const pulse = reducedMotion ? 0.6 : 0.58 + 0.06 * Math.sin(t * 3.1);
       lanternGlow.scale.set(pulse, pulse, 1);
 
-      const hop = reducedMotion ? 0 : Math.abs(Math.sin(walkPhase + 0.6)) * 0.12 * stride + Math.sin(t * 2.4) * 0.025;
+      const hopAmp = THREE.MathUtils.lerp(0.12, 0.23, run);
+      const hop = reducedMotion ? 0 : Math.abs(Math.sin(walkPhase + 0.6)) * hopAmp * stride + Math.sin(t * 2.4) * 0.025;
       buddy.position.set(
         THREE.MathUtils.lerp(-0.36, -0.34, sit),
         THREE.MathUtils.lerp(0.14 + y * 0.72 + hop, BENCH_SEAT_HEIGHT + 0.08, sit),
-        THREE.MathUtils.lerp(0.24, -0.02, sit),
+        THREE.MathUtils.lerp(0.24 + 0.18 * run, -0.02, sit),
       );
-      buddy.rotation.y = reducedMotion ? 0 : Math.sin(t * 2) * 0.16;
+      buddy.rotation.x = reducedMotion ? 0 : -0.18 * run * (1 - sit);
+      buddy.rotation.y = reducedMotion ? 0 : Math.sin(t * (2 + run * 3)) * 0.16;
     },
     dispose: makeDispose(root),
   };
 }
 
-function buildCharacter(character: CharacterId): CharacterRig {
+export function buildCharacter(character: CharacterId): CharacterRig {
   switch (character) {
     case 'cat':
       return buildSpiritCat();
@@ -760,6 +814,18 @@ function buildCharacter(character: CharacterId): CharacterRig {
   }
 }
 
+const DUST_COUNT = 6;
+const DUST_LIFE = 0.42;
+
+interface DustPuff {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  age: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
 export function Avatar({
   controller,
   character,
@@ -770,13 +836,43 @@ export function Avatar({
   reducedMotion: boolean;
 }) {
   const rig = useMemo(() => buildCharacter(character), [character]);
+  const dust = useMemo(() => {
+    const group = new THREE.Group();
+    const geo = new THREE.SphereGeometry(0.065, 6, 6);
+    const puffs: DustPuff[] = [];
+    for (let i = 0; i < DUST_COUNT; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#F3EDE2',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.visible = false;
+      group.add(mesh);
+      puffs.push({ mesh, mat, age: DUST_LIFE, vx: 0, vy: 0, vz: 0 });
+    }
+    return {
+      group,
+      puffs,
+      dispose() {
+        geo.dispose();
+        for (const p of puffs) p.mat.dispose();
+      },
+    };
+  }, []);
+
   const walkPhase = useRef(0);
   const stride = useRef(0);
+  const runBlend = useRef(0);
   const sitBlend = useRef(0);
   const wasAirborne = useRef(false);
   const landDip = useRef(0);
+  const dustTimer = useRef(0);
+  const dustCursor = useRef(0);
 
   useEffect(() => () => rig.dispose(), [rig]);
+  useEffect(() => () => dust.dispose(), [dust]);
 
   useFrame(({ clock }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
@@ -805,14 +901,62 @@ export function Avatar({
 
     const air = p.seated ? 0 : Math.min(1, p.y / 0.32);
     const targetStride = p.walking && !airborne && !p.seated ? 1 : 0;
+    const targetRun = p.running && !airborne && !p.seated ? 1 : 0;
     stride.current = reducedMotion ? 0 : stride.current + (targetStride - stride.current) * Math.min(1, dt * 10);
-    if (!reducedMotion && p.walking && !airborne && !p.seated) walkPhase.current += dt * 7.2;
+    runBlend.current = reducedMotion ? 0 : runBlend.current + (targetRun - runBlend.current) * Math.min(1, dt * 10);
+    if (!reducedMotion && p.walking && !airborne && !p.seated) {
+      walkPhase.current += dt * (7.2 + runBlend.current * 6.8);
+    }
+
+    // World-space soft footstep dust puffs trailing behind the character while running.
+    if (!reducedMotion) {
+      if (runBlend.current > 0.35 && !airborne && !p.seated) {
+        dustTimer.current -= dt;
+        if (dustTimer.current <= 0) {
+          dustTimer.current = 0.085;
+          const slot = dust.puffs[dustCursor.current % DUST_COUNT]!;
+          const side = dustCursor.current % 2 === 0 ? -1 : 1;
+          dustCursor.current += 1;
+          const backX = Math.sin(p.facing);
+          const backZ = Math.cos(p.facing);
+          const rightX = Math.cos(p.facing);
+          const rightZ = -Math.sin(p.facing);
+          slot.age = 0;
+          slot.mesh.visible = true;
+          slot.mesh.position.set(
+            p.x + backX * 0.22 + rightX * side * 0.11,
+            0.09,
+            p.z + backZ * 0.22 + rightZ * side * 0.11,
+          );
+          slot.vx = backX * 0.55 + rightX * side * 0.22;
+          slot.vy = 0.42;
+          slot.vz = backZ * 0.55 + rightZ * side * 0.22;
+        }
+      }
+      for (const puff of dust.puffs) {
+        if (puff.age >= DUST_LIFE) continue;
+        puff.age += dt;
+        const k = Math.min(1, puff.age / DUST_LIFE);
+        if (k >= 1) {
+          puff.mesh.visible = false;
+          puff.mat.opacity = 0;
+        } else {
+          puff.mesh.position.x += puff.vx * dt;
+          puff.mesh.position.y += puff.vy * dt * (1 - k * 0.6);
+          puff.mesh.position.z += puff.vz * dt;
+          const sc = 0.65 + k * 1.25;
+          puff.mesh.scale.set(sc, sc * 0.72, sc);
+          puff.mat.opacity = (1 - k) * (1 - k) * 0.44;
+        }
+      }
+    }
 
     rig.animate({
       t,
       y: p.y,
       vy: p.vy,
       stride: stride.current,
+      run: runBlend.current,
       walkPhase: walkPhase.current,
       air,
       sit,
@@ -821,5 +965,10 @@ export function Avatar({
     });
   });
 
-  return <primitive object={rig.root} />;
+  return (
+    <>
+      <primitive object={rig.root} />
+      <primitive object={dust.group} />
+    </>
+  );
 }

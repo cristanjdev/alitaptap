@@ -11,9 +11,9 @@ import { LanternPreviewCard } from '../components/LanternPreviewCard.tsx';
 import { AboutFields, draftOf, EMPTY_FIELDS, StoryFields, useParkFor, type Fields } from '../components/MemorialFields.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { PhotoCrop } from '../components/PhotoCrop.tsx';
-import { SignInForm } from '../components/SignInForm.tsx';
+import { SignInForm, type SignInStage } from '../components/SignInForm.tsx';
 import { useT } from '../i18n.ts';
-import { useSignedIn } from '../lib/account.ts';
+import { signInChanged, useSignedIn } from '../lib/account.ts';
 import { lifeYears, longDate } from '../lib/format.ts';
 import { useReducedMotion, useTitle } from '../lib/hooks.ts';
 import { centredCrop, cropSide, openPicture, preparePhoto, SMALL_SIZE, type Crop, type Picture } from '../lib/photo.ts';
@@ -21,7 +21,7 @@ import { keepCard, renderBestShareCardJpeg, shareCardBio } from '../lib/share-ca
 
 /**
  * "Make a memorial" (plan: Create a memorial): a photo, a few details, a few lines, then
- * sign-in by a code from email, last, so nobody has to make an account before they know
+ * creating an account or signing in, last, so nobody has to make an account before they know
  * what they are making. The words are kept in this tab while the owner goes to their email.
  */
 
@@ -75,9 +75,10 @@ export default function MakePage() {
   const [photoError, setPhotoError] = useState('');
   const [opening, setOpening] = useState(false);
   const [problem, setProblem] = useState<{ field: DraftField; problem: DraftProblem } | null>(null);
-  const [account, setAccount] = useState<{ checked: boolean; email: string | null }>({ checked: false, email: null });
+  const [account, setAccount] = useState<{ checked: boolean; email: string | null; ended?: boolean }>({ checked: false, email: null });
   const [saving, setSaving] = useState<Saving>(null);
   const [saveError, setSaveError] = useState('');
+  const [signInStage, setSignInStage] = useState<SignInStage>('register');
   const heading = useRef<HTMLHeadingElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const firstStep = useRef(true);
@@ -100,6 +101,7 @@ export default function MakePage() {
 
   const goToStep = (nextStep: Step) => {
     if (nextStep === step) return;
+    if (nextStep !== 3) setSignInStage('register');
     setStepDir(nextStep > step ? 'forward' : 'backward');
     setStep(nextStep);
   };
@@ -230,7 +232,10 @@ export default function MakePage() {
       setSaving(null);
       if (cause instanceof ApiError) {
         if (cause.code === 'sign_in_required') {
-          setAccount({ checked: true, email: null });
+          // The page thought they were signed in; say why it asks again.
+          setSignInStage('sign-in');
+          setAccount({ checked: true, email: null, ended: true });
+          signInChanged();
           return;
         }
         if (cause.code === 'invalid') {
@@ -257,8 +262,9 @@ export default function MakePage() {
     problem?.field === field ? t(`make.problems.${problem.problem}`) : null;
 
   const stepName = t(`make.steps.${STEPS[step]}`);
-  const isSaveReady = step === 3 && Boolean(account.checked && account.email);
-  const stepStageClass = isSaveReady
+  const isSaveStep = step === 3;
+  const isSaveReady = isSaveStep && Boolean(account.checked && account.email);
+  const stepStageClass = isSaveStep
     ? 'make-step-stage step-reveal'
     : stepDir === 'forward'
       ? 'make-step-stage step-enter-forward'
@@ -268,7 +274,7 @@ export default function MakePage() {
 
   const previewCard = (
     <LanternPreviewCard
-      className={step === 1 ? 'make-preview is-sticky' : 'make-preview'}
+      className="make-preview"
       fields={fields}
       media={
         picture ? (
@@ -315,44 +321,92 @@ export default function MakePage() {
             </div>
 
             <ol className="make-progress" aria-label={t('make.step', { n: step + 1, total: STEPS.length, name: stepName })}>
-              {STEPS.map((key, index) => (
-                <li key={key} className={index < step ? 'done' : index === step ? 'current' : undefined} aria-current={index === step ? 'step' : undefined}>
-                  <span className="make-step-num" aria-hidden="true">{index + 1}</span>
-                  <span className="make-step-label">{t(`make.steps.${key}`)}</span>
-                </li>
-              ))}
+              {STEPS.map((key, index) => {
+                const isDone = index < step;
+                const isCurrent = index === step;
+                const label = t(`make.steps.${key}`);
+                const badge = (
+                  <>
+                    <span className="make-step-num" aria-hidden="true">
+                      {isDone ? (
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                          <path d="M3.2 8.4L6.4 11.6L12.8 4.8" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      ) : (
+                        index + 1
+                      )}
+                    </span>
+                    <span className="make-step-label">{label}</span>
+                  </>
+                );
+                return (
+                  <li key={key} className={isDone ? 'done' : isCurrent ? 'current' : undefined} aria-current={isCurrent ? 'step' : undefined}>
+                    {isDone ? (
+                      <button
+                        type="button"
+                        className="make-progress-btn"
+                        disabled={saving !== null}
+                        onClick={() => goToStep(index as Step)}
+                      >
+                        {badge}
+                      </button>
+                    ) : (
+                      badge
+                    )}
+                  </li>
+                );
+              })}
             </ol>
           </div>
         </header>
 
         <div className="page-wide make-body">
-          <div className={isSaveReady ? 'make-grid is-save-ready' : 'make-grid'}>
+          <div className={isSaveStep ? 'make-grid is-save-ready' : step === 0 && picture ? 'make-grid is-photo-ready' : 'make-grid'}>
           <div className="make-column">
-          <section className={isSaveReady ? 'make-step make-step-flush' : 'make-step'} aria-labelledby="make-step-title">
-          <div key={isSaveReady ? 'save-ready' : `step-${step}`} className={stepStageClass}>
+          <section className={isSaveStep ? 'make-step make-step-flush' : 'make-step'} aria-labelledby="make-step-title">
+          <div key={`step-${step}`} className={stepStageClass}>
 
           {step === 0 && (
             <>
-              <h2 id="make-step-title" ref={heading} tabIndex={-1}>{t('make.photo.title')}</h2>
-              <p className="muted">{t('make.photo.hint')}</p>
+              <div className="make-step-intro">
+                <h2 id="make-step-title" ref={heading} tabIndex={-1}>{t('make.photo.title')}</h2>
+                <p className="muted">{t('make.photo.hint')}</p>
+              </div>
               <input ref={fileInput} type="file" accept="image/*" className="visually-hidden" tabIndex={-1} aria-hidden="true" onChange={(e) => void choosePhoto(e)} />
               <div key={picture ? 'crop' : 'pick'} className="photo-panel-stage">
                 {picture ? (
-                  <PhotoCrop picture={picture} crop={crop} onChange={setCrop}>
-                    {Math.min(picture.width, picture.height) < SMALL_SIZE && <p className="muted small-print">{t('make.photo.small')}</p>}
-                    <label className={sensitive ? 'sensitive-toggle on' : 'sensitive-toggle'}>
-                      <input
-                        type="checkbox"
-                        className="visually-hidden"
-                        checked={sensitive}
-                        onChange={(e) => setSensitive(e.target.checked)}
-                      />
-                      <span className="sensitive-toggle-text">
-                        <span className="sensitive-toggle-title">{t('make.photo.sensitive')}</span>
-                        <span className="sensitive-toggle-hint">{t('make.photo.sensitiveHint')}</span>
-                      </span>
-                      <span className="sensitive-switch" aria-hidden="true" />
-                    </label>
+                  <PhotoCrop picture={picture} crop={crop} onChange={setCrop} blurred={sensitive}>
+                    {Math.min(picture.width, picture.height) < SMALL_SIZE && <p className="muted small-print photo-small-note">{t('make.photo.small')}</p>}
+                    <div className={sensitive ? 'sensitive-row on' : 'sensitive-row'}>
+                      <span className="sensitive-toggle-title" id="sensitive-photo-label">{t('make.photo.sensitive')}</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={sensitive}
+                        aria-labelledby="sensitive-photo-label"
+                        aria-describedby="sensitive-photo-hint"
+                        className={sensitive ? 'sensitive-seg on' : 'sensitive-seg'}
+                        onClick={() => setSensitive((on) => !on)}
+                      >
+                        <span className="sensitive-seg-thumb" aria-hidden="true" />
+                        <span className="sensitive-seg-opt" aria-hidden="true">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" />
+                            <circle cx="12" cy="12" r="3" />
+                          </svg>
+                          {t('make.photo.sensitiveShow')}
+                        </span>
+                        <span className="sensitive-seg-opt" aria-hidden="true">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.8 21.8 0 0 1 5.06-5.94" />
+                            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19" />
+                            <line x1="1" y1="1" x2="23" y2="23" />
+                          </svg>
+                          {t('make.photo.sensitiveAction')}
+                        </span>
+                      </button>
+                      <p className="sensitive-toggle-hint" id="sensitive-photo-hint">{t('make.photo.sensitiveHint')}</p>
+                    </div>
                     <div className="make-photo-buttons">
                       <button type="button" className="btn btn-outline" onClick={() => fileInput.current?.click()}>
                         <Icon name="photo" size={16} />
@@ -360,7 +414,7 @@ export default function MakePage() {
                       </button>
                       <button
                         type="button"
-                        className="btn btn-outline photo-remove-btn"
+                        className="btn photo-remove-btn"
                         onClick={() => setPicture(null)}
                       >
                         <Icon name="trash" size={16} />
@@ -396,51 +450,85 @@ export default function MakePage() {
             </>
           )}
 
-          {isSaveReady ? (
-            <SaveSummary
-              fields={fields}
-              email={account.email!}
-              preview={previewCard}
-              headingRef={heading}
-              saving={saving}
-              saveError={saveError}
-              goTo={goToStep}
-              onBack={() => goToStep(2)}
-              onSave={() => void save()}
-            />
-          ) : step === 3 ? (
-            <>
-              <h2 id="make-step-title" ref={heading} tabIndex={-1}>
-                {t('make.save.title')}
-              </h2>
-              {!account.checked ? (
-                <p className="muted" role="status">…</p>
-              ) : saving ? (
-                <p role="status">{saving === 'preparing' ? t('make.save.preparing') : t('make.save.saving')}</p>
-              ) : (
-                <>
-                  <p className="muted">{t('make.save.intro')}</p>
-                  <SignInForm
-                    verifyLabel={t('signIn.verifyAndSave')}
-                    onSignedIn={(email) => {
-                      setAccount({ checked: true, email });
-                      void save();
-                    }}
-                  />
-                  <p className="muted small-print">{t('signIn.later')}</p>
-                </>
-              )}
-              {saveError && <p className="form-error" role="alert">{saveError}</p>}
-              <p className="muted small-print">
-                {t('make.save.privacy')} <Link to={withLang('/terms', lang)}>{t('footer.terms')}</Link> · <Link to={withLang('/privacy', lang)}>{t('footer.privacy')}</Link>
-              </p>
-            </>
-          ) : null}
+          {isSaveStep && (
+            isSaveReady ? (
+              <SaveSummary
+                fields={fields}
+                email={account.email!}
+                preview={previewCard}
+                headingRef={heading}
+                saving={saving}
+                saveError={saveError}
+                goTo={goToStep}
+                onBack={() => goToStep(2)}
+                onSave={() => void save()}
+              />
+            ) : (
+              <div className="save-split">
+                <div className="save-preview-col">
+                  {previewCard}
+                </div>
+
+                <div className="save-sheet is-signin">
+                  <div className="save-sheet-top">
+                    <button type="button" className="save-back-btn" onClick={() => goToStep(2)} disabled={saving !== null}>
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <line x1="19" y1="12" x2="5" y2="12" />
+                        <polyline points="12 19 5 12 12 5" />
+                      </svg>
+                      {t('make.back')}
+                    </button>
+                    <h2 id="make-step-title" ref={heading} tabIndex={-1} className="save-sheet-heading">
+                      {signInStage === 'code'
+                        ? t('signIn.codeTitle')
+                        : signInStage === 'register'
+                          ? t('make.save.registerTitle')
+                          : signInStage === 'forgot'
+                            ? t('signIn.forgotTitle')
+                            : t('make.save.title')}
+                    </h2>
+                  </div>
+
+                  <div className="save-sheet-body is-centered">
+                    {account.checked && !saving && signInStage !== 'code' && (
+                      account.ended ? (
+                        <p className="save-sheet-intro" role="alert">{t('make.save.signInEnded')}</p>
+                      ) : (
+                        <p className="muted save-sheet-intro">{t('make.save.intro')}</p>
+                      )
+                    )}
+                    {!account.checked ? (
+                      <p className="muted" role="status">…</p>
+                    ) : saving ? (
+                      <p role="status">{saving === 'preparing' ? t('make.save.preparing') : t('make.save.saving')}</p>
+                    ) : (
+                      <SignInForm
+                        initialStage={signInStage === 'code' ? 'register' : signInStage}
+                        verifyLabel={t('signIn.verifyAndSave')}
+                        onStageChange={setSignInStage}
+                        onSignedIn={(email) => {
+                          setAccount({ checked: true, email });
+                          void save();
+                        }}
+                      />
+                    )}
+                  </div>
+
+                  <div className="save-sheet-foot is-legal-only">
+                    {saveError && <p className="form-error" role="alert">{saveError}</p>}
+                    <p className="muted small-print save-sheet-legal">
+                      {t('make.save.privacy')} <Link to={withLang('/terms', lang)}>{t('footer.terms')}</Link> · <Link to={withLang('/privacy', lang)}>{t('footer.privacy')}</Link>
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )
+          )}
 
           </div>
 
-          {!isSaveReady && (
-          <div className="make-step-foot">
+          {!isSaveStep && (
+          <div className={step === 0 && picture ? 'make-step-foot has-divider' : 'make-step-foot'}>
             {step === 0 && !picture ? (
               <>
                 <p className="muted small-print make-skip-note">{t('make.photo.skipHint')}</p>
@@ -460,6 +548,10 @@ export default function MakePage() {
                 {step < 3 && (
                   <button type="button" className="btn btn-dark btn-lg" onClick={next}>
                     {t('make.next')}
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                      <polyline points="12 5 19 12 12 19" />
+                    </svg>
                   </button>
                 )}
               </>
@@ -468,8 +560,6 @@ export default function MakePage() {
           )}
         </section>
           </div>
-
-          {!isSaveReady && previewCard}
           </div>
         </div>
       </main>

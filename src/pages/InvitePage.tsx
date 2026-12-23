@@ -117,7 +117,7 @@ export default function InvitePage() {
               <>
                 <p>{t('invite.body', { name: state.info.name })}</p>
                 <p className="muted">{t('invite.signIn', { email: state.info.email })}</p>
-                <SignInForm verifyLabel={t('invite.signInAndJoin')} onSignedIn={() => setState({ status: 'loading' })} />
+                <SignInForm initialStage="register" verifyLabel={t('invite.signInAndJoin')} onSignedIn={() => setState({ status: 'loading' })} />
               </>
             )}
 
