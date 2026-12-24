@@ -77,7 +77,40 @@ export function Header({ dark }: { dark: boolean }) {
   const menuPresence = usePresence(menuOpen, 170);
   const menuButton = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
   const path = stripLang(location.pathname);
+  const isHome = path === '/';
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!isHome) {
+      setScrolled(false);
+      el?.style.removeProperty('--header-scroll');
+      return;
+    }
+    let raf = 0;
+    const apply = () => {
+      raf = 0;
+      const range = Math.min(110, Math.max(64, window.innerHeight * 0.13));
+      const p = Math.min(1, Math.max(0, window.scrollY / range));
+      // Smoothstep curve for a gentle start and graceful settle.
+      const eased = p * p * (3 - 2 * p);
+      headerRef.current?.style.setProperty('--header-scroll', eased.toFixed(3));
+      setScrolled((prev) => (p > 0.35 ? true : p < 0.2 ? false : prev));
+    };
+    const schedule = () => {
+      if (!raf) raf = window.requestAnimationFrame(apply);
+    };
+    apply();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule, { passive: true });
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [isHome]);
 
   // Going to another page closes the menu.
   useEffect(() => setMenuOpen(false), [location.pathname, location.hash]);
@@ -112,8 +145,17 @@ export function Header({ dark }: { dark: boolean }) {
   const on = (to: string) => (path === to ? 'page' : undefined);
   const accountLabel = useSignedIn() ? t('header.yourMemorials') : t('header.signIn');
 
+  const headerClass = [
+    'site-header',
+    dark && 'dark',
+    isHome && 'is-overlay',
+    isHome && scrolled && 'is-scrolled',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <header className={dark ? 'site-header dark' : 'site-header'}>
+    <header ref={headerRef} className={headerClass}>
       <Link to={link('/')} className="brand">
         <Logo dark={dark} />
         <span>{t('brand')}</span>

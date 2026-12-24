@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { memorialPath } from '../../shared/paths.ts';
 import { placeName } from '../../shared/places.ts';
@@ -6,14 +6,33 @@ import type { DateKind, Lantern, Memorial, OfferingKind } from '../../shared/typ
 import { api } from '../api.ts';
 import { useT } from '../i18n.ts';
 import { lifeYears, longDate } from '../lib/format.ts';
+import { lanternBack } from '../lib/lantern-back.ts';
 import { portraitUrl } from '../lib/portrait.ts';
+import type { CloseupHolder } from '../park/closeup.ts';
+import type { LanternFlight } from '../park/lantern-flight.ts';
 import type { Flare } from '../park/Lanterns.tsx';
 import type { Quality } from '../park/quality.ts';
 import { GoldDot } from './GoldDot.tsx';
 import { Icon } from './Icon.tsx';
 import { PetPortrait } from './PetPortrait.tsx';
 
-const MemorialLanternStage = lazy(() => import('./MemorialLanternStage.tsx'));
+const loadStage = () => import('./MemorialLanternStage.tsx');
+const MemorialLanternStage = lazy(loadStage);
+
+/**
+ * Opening and closing, as one movement with the park behind it:
+ *   approach  see-through, while the park's camera flies to the lantern (lantern-flight.ts)
+ *             (its close-up is ready by then, or built meanwhile: closeup.ts)
+ *   prepare   the camera holds still while the close-up draws its first picture, unseen
+ *   open      the close-up fades in over the same lantern, its light wakes, the controls appear
+ *   lower     closing: controls away, the light sinks, back to the starting view
+ *   leave     the close-up fades out and the camera flies back
+ */
+type Phase = 'approach' | 'prepare' | 'open' | 'lower' | 'leave';
+const FADE_MS = 200;
+const LOWER_MS = 480;
+/** If the park never gets there (it is still loading, or its 3D failed), open anyway. */
+const APPROACH_LIMIT_MS = 4000;
 
 export interface ParkLanternFullViewProps {
   lantern: Lantern;
@@ -22,7 +41,13 @@ export interface ParkLanternFullViewProps {
   todayKinds: DateKind[];
   quality: Quality;
   reducedMotion: boolean;
-  presenceState: 'entering' | 'open' | 'closing';
+  flight: LanternFlight;
+  closeup: CloseupHolder;
+  /** Play the way out, then call onExited. */
+  closing: boolean;
+  onExited: () => void;
+  /** The close-up hides the park completely, or no longer does. */
+  onCovered: (covered: boolean) => void;
   notice: string;
   busyOffering: 'light' | OfferingKind | null;
   flare: Flare | null;
@@ -42,7 +67,11 @@ export function ParkLanternFullView({
   todayKinds,
   quality,
   reducedMotion,
-  presenceState,
+  flight,
+  closeup,
+  closing,
+  onExited,
+  onCovered,
   notice,
   busyOffering,
   flare,
@@ -57,8 +86,18 @@ export function ParkLanternFullView({
   const { t, lang } = useT();
   const [lanternMode, setLanternMode] = useState<'3d' | 'photo'>('3d');
   const [stageWebglFailed, setStageWebglFailed] = useState(false);
-  const [bellOpen, setBellOpen] = useState(true);
+  const [phase, setPhase] = useState<Phase>('approach');
+  const [awake, setAwake] = useState(reducedMotion);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const coveredRef = useRef(false);
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const onExitedRef = useRef(onExited);
+  onExitedRef.current = onExited;
+  const onCoveredRef = useRef(onCovered);
+  onCoveredRef.current = onCovered;
   const [replaySignal, setReplaySignal] = useState(0);
+  const [turnSignal, setTurnSignal] = useState(0);
   const zoomSeqRef = useRef(0);
   const [zoomCommand, setZoomCommand] = useState<{ dir: -1 | 0 | 1; at: number } | null>(null);
   const triggerZoom = (dir: -1 | 0 | 1) => {
@@ -71,6 +110,63 @@ export function ParkLanternFullView({
   const topBarRef = useRef<HTMLElement>(null);
   const bottomBarRef = useRef<HTMLDivElement>(null);
   const [safeInsets, setSafeInsets] = useState<{ top: number; bottom: number }>({ top: 120, bottom: 144 });
+
+  // Send the park's camera to this lantern, and after stepping to another pet, to that one.
+  useLayoutEffect(() => {
+    flight.slug = lantern.slug;
+  }, [flight, lantern.slug]);
+
+  useLayoutEffect(() => {
+    flight.toLantern = true;
+    const arrived = () => {
+      flight.onArrive = null;
+      window.clearTimeout(limit);
+      setPhase((now) => (now === 'approach' ? 'prepare' : now));
+    };
+    const limit = window.setTimeout(arrived, APPROACH_LIMIT_MS);
+    flight.onArrive = arrived;
+    return () => {
+      window.clearTimeout(limit);
+      flight.onArrive = null;
+      flight.toLantern = false;
+      onCoveredRef.current(false);
+    };
+  }, [flight]);
+
+  // The way in: fade over the park, then wake the light.
+  useEffect(() => {
+    if (phase !== 'open') return;
+    const timer = window.setTimeout(() => {
+      setAwake(true);
+      coveredRef.current = true;
+      onCoveredRef.current(true);
+    }, FADE_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
+  // The way out, from wherever the way in had got to.
+  useEffect(() => {
+    if (!closing) return;
+    setMessagesOpen(false);
+    // The park has been standing still: put its camera right in front of this lantern again.
+    if (coveredRef.current) flight.jump = true;
+    coveredRef.current = false;
+    onCoveredRef.current(false);
+    let timer = 0;
+    const leave = () => {
+      flight.onArrive = null;
+      flight.toLantern = false;
+      setPhase('leave');
+      timer = window.setTimeout(() => onExitedRef.current(), FADE_MS);
+    };
+    if (phaseRef.current === 'open' && !reducedMotion) {
+      setPhase('lower');
+      timer = window.setTimeout(leave, LOWER_MS);
+    } else {
+      leave();
+    }
+    return () => window.clearTimeout(timer);
+  }, [closing, flight, reducedMotion]);
 
   // Measure actual top & bottom HUD chrome heights so the 3D lantern always fits cleanly
   // between them on every screen size, DPI scaling, orientation, and when Hide/Show toggles.
@@ -86,6 +182,9 @@ export function ParkLanternFullView({
           ? Math.max(40, Math.round(bottomEl.getBoundingClientRect().height) + 24)
           : 100;
       setSafeInsets((prev) => (prev.top === topH && prev.bottom === bottomH ? prev : { top: topH, bottom: bottomH }));
+      flight.insets = { top: topH, bottom: bottomH };
+      const root = rootRef.current?.getBoundingClientRect();
+      if (root) flight.view = { left: root.left, top: root.top, width: root.width, height: root.height };
     };
     measure();
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
@@ -96,13 +195,17 @@ export function ParkLanternFullView({
       ro?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [dockHidden, lantern.slug, Boolean(details?.story)]);
+  }, [flight, dockHidden, lantern.slug, Boolean(details?.story)]);
 
   // Reset per-lantern visual state when stepping between lanterns in full-screen mode
+  const shownSlug = useRef(lantern.slug);
   useEffect(() => {
+    if (shownSlug.current === lantern.slug) return;
+    shownSlug.current = lantern.slug;
     setLanternMode('3d');
-    setBellOpen(true);
+    setAwake(true);
     setReplaySignal(0);
+    setTurnSignal(0);
     setZoomCommand(null);
     setMessagesOpen(false);
     setCopied(false);
@@ -122,6 +225,8 @@ export function ParkLanternFullView({
         event.stopPropagation();
         if (messagesOpen) setMessagesOpen(false);
         else onClose();
+      } else if (phaseRef.current !== 'open' || !coveredRef.current) {
+        return;
       } else if (canStep && event.key === 'ArrowLeft') {
         event.preventDefault();
         event.stopPropagation();
@@ -154,7 +259,6 @@ export function ParkLanternFullView({
   const kindLabel = loaded?.breed?.trim() || t(`species.${lantern.species}`);
   const placeLabel = placeName(loaded?.place) ?? park;
   const metaLine = [kindLabel, yearsText, placeLabel].filter(Boolean).join(' · ');
-  const plaqueSubtitle = [yearsText, placeLabel].filter(Boolean).join(' · ');
   const passingLabel = t(`memorial.deathWording.${loaded?.deathWording ?? 'passed_away'}`);
   const passingDate = source.passed
     ? longDate(source.passed, lang)
@@ -209,25 +313,36 @@ export function ParkLanternFullView({
     </div>
   );
 
+  // Nothing to draw first in the photo view: it is ready as soon as the camera is there.
+  useEffect(() => {
+    if (phase === 'prepare' && !show3d) setPhase('open');
+  }, [phase, show3d]);
+
   const statusText = copied ? t('memorial.copied') : notice || t('park.tapToLight', { name: lantern.name });
   const hasLiveStatus = Boolean(copied || notice);
 
   return (
     <div
+      ref={rootRef}
       className="park-full-shrine"
-      data-state={presenceState}
+      data-phase={phase}
       role="dialog"
       aria-modal="true"
       aria-labelledby="park-selected-name"
     >
-      {/* Full-viewport 3D Rising Capiz Bell-Lantern stage */}
+      {/* The park shows through until the close-up takes over: tapping it turns back. */}
+      {(phase === 'approach' || phase === 'prepare') && <div className="full-shrine-tap-away" onClick={onClose} />}
+
+      {/* Full-viewport 3D capiz lantern stage */}
       <div className="full-shrine-stage">
         {show3d ? (
           <Suspense fallback={staticPhotoStage}>
             <MemorialLanternStage
-              key={lantern.slug}
+              shared={closeup}
+              petKey={lantern.slug}
               name={lantern.name}
-              subtitle={plaqueSubtitle}
+              subtitle={yearsText}
+              back={lanternBack(source, placeLabel, t, lang)}
               photoUrl={photoUrl}
               fallbackPortraitUrl={fallbackPortrait}
               quality={quality}
@@ -235,23 +350,23 @@ export function ParkLanternFullView({
               flareAt={stageFlareAt}
               sampaguitaAt={stageSampaguitaAt}
               favouriteAt={stageFavouriteAt}
-              lightsCount={loaded?.counts.lights ?? 12}
+              lightsCount={loaded?.counts.lights ?? 0}
+              sampaguitaCount={loaded?.counts.sampaguita ?? 0}
               ariaLabel={t('memorial.lanternStage.label', { name: lantern.name })}
               replayLabel={t('memorial.lanternStage.replay')}
-              openLabel={t('memorial.lanternStage.open')}
-              closeLabel={t('memorial.lanternStage.close')}
+              turnLabel={t('memorial.lanternStage.turn')}
               photoViewLabel={t('memorial.lanternStage.photoView')}
               dragHint={t('memorial.lanternStage.dragHint')}
               hideControls
               hideHint
               wheelZoom
-              open={bellOpen}
+              awake={awake}
+              leaving={phase === 'lower' || phase === 'leave'}
+              hold={phase === 'approach'}
+              onReady={() => setPhase((now) => (now === 'prepare' ? 'open' : now))}
               replaySignal={replaySignal}
+              turnSignal={turnSignal}
               zoomCommand={zoomCommand}
-              distanceScale={1}
-              lookAtY={0.2}
-              treeScale={1.45}
-              showParkGround
               safeInsets={safeInsets}
               onFallback={() => setStageWebglFailed(true)}
               onShowPhoto={() => setLanternMode('photo')}
@@ -321,7 +436,7 @@ export function ParkLanternFullView({
                 aria-label={t('memorial.lanternStage.replay')}
                 title={t('memorial.lanternStage.replay')}
                 onClick={() => {
-                  setBellOpen(true);
+                  setAwake(true);
                   setReplaySignal((n) => n + 1);
                 }}
               >
@@ -330,10 +445,9 @@ export function ParkLanternFullView({
               <button
                 type="button"
                 className="full-shrine-pill-btn"
-                aria-pressed={bellOpen}
-                onClick={() => setBellOpen((o) => !o)}
+                onClick={() => setTurnSignal((n) => n + 1)}
               >
-                {bellOpen ? t('memorial.lanternStage.close') : t('memorial.lanternStage.open')}
+                {t('memorial.lanternStage.turn')}
               </button>
             </>
           )}

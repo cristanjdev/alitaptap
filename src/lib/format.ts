@@ -46,6 +46,13 @@ export function lifeYears(pet: LifeSpan): string {
   return from ?? to ?? '';
 }
 
+/** "Oct 30, 2017", short enough for the back of a lantern. */
+export function shortDate(iso: string, lang: Lang): string {
+  return new Intl.DateTimeFormat(locale(lang), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(
+    new Date(`${iso}T00:00:00Z`),
+  );
+}
+
 export function longDate(iso: string, lang: Lang): string {
   return new Intl.DateTimeFormat(locale(lang), {
     day: 'numeric',

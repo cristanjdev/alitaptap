@@ -3,16 +3,19 @@ import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { seededRandom, hashString } from '../../shared/random.ts';
 import type { ParkLayout } from './layout.ts';
+import { LAMP_HEIGHT, LAMP_SECONDS, type ParkTouch } from './touch.ts';
 
 /**
  * Fireflies drifting slowly around the lantern trees, all in one draw call; the motion is
- * computed on the GPU. With reduce-motion on they glow in place without drifting.
+ * computed on the GPU. Tapping the plaza lamp calls the ones nearby in around it for a while. With reduce-motion on they glow in place without drifting.
  */
 
 const vertex = /* glsl */ `
+  #define LAMP ${LAMP_HEIGHT.toFixed(2)}
   uniform float uTime;
   uniform float uMotion;
   uniform float uScale;
+  uniform float uGather;
   attribute float aPhase;
   attribute float aSize;
   varying float vFlash;
@@ -37,6 +40,12 @@ const vertex = /* glsl */ `
     p.x += (sin(t * 0.9 + aPhase * 12.0) * 1.15 + sin(t * 1.7 + aPhase * 5.0) * 0.35) * uMotion;
     p.y += (sin(t * 1.25 + aPhase * 7.0) * 0.42 + cos(t * 2.1 + aPhase * 3.0) * 0.14) * uMotion;
     p.z += (cos(t * 0.72 + aPhase * 9.0) * 1.15 + cos(t * 1.45 + aPhase * 11.0) * 0.32) * uMotion;
+    // In a loose ring around the lamp, each at its own height and pace.
+    float come = uGather * smoothstep(22.0, 6.0, length(position.xz)) * step(fract(aPhase * 5.7), 0.7);
+    float around = aPhase * 40.0 + uTime * (0.35 + fract(aPhase * 9.1) * 0.4);
+    vec3 ring = vec3(cos(around), 0.0, sin(around)) * (0.7 + fract(aPhase * 23.0) * 2.0);
+    ring.y = LAMP - 1.1 + fract(aPhase * 31.0) * 1.9 + sin(t * 2.0) * 0.12;
+    p = mix(p, ring, come);
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mv;
 
@@ -73,7 +82,7 @@ const fragment = /* glsl */ `
   }
 `;
 
-export function Fireflies({ layout, count, reducedMotion }: { layout: ParkLayout; count: number; reducedMotion: boolean }) {
+export function Fireflies({ layout, touch, count, reducedMotion }: { layout: ParkLayout; touch: ParkTouch; count: number; reducedMotion: boolean }) {
   const size = useThree((state) => state.size);
   const dpr = useThree((state) => state.viewport.dpr);
 
@@ -109,7 +118,7 @@ export function Fireflies({ layout, count, reducedMotion }: { layout: ParkLayout
     const material = new THREE.ShaderMaterial({
       vertexShader: vertex,
       fragmentShader: fragment,
-      uniforms: { uTime: { value: 0 }, uMotion: { value: 1 }, uScale: { value: 300 } },
+      uniforms: { uTime: { value: 0 }, uMotion: { value: 1 }, uScale: { value: 300 }, uGather: { value: 0 } },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -127,9 +136,12 @@ export function Fireflies({ layout, count, reducedMotion }: { layout: ParkLayout
     [points],
   );
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, delta) => {
     const uniforms = (points.material as THREE.ShaderMaterial).uniforms;
     uniforms.uMotion!.value = reducedMotion ? 0 : 1;
+    const called = !reducedMotion && performance.now() - touch.lampAt < LAMP_SECONDS * 1000;
+    const gather = uniforms.uGather!;
+    gather.value += ((called ? 1 : 0) - gather.value) * (1 - Math.exp(-(called ? 1.5 : 0.8) * Math.min(delta, 0.05)));
     if (!reducedMotion) uniforms.uTime!.value = clock.elapsedTime;
     // Point size in pixels for a firefly one metre away; keeps them the same size on every screen.
     uniforms.uScale!.value = (size.height * dpr) / 2.2;

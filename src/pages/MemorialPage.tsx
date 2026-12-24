@@ -10,6 +10,7 @@ import { Dialog } from '../components/Dialog.tsx';
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { Loading } from '../components/Loading.tsx';
 import { MadePanel } from '../components/MadePanel.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { QrDialog } from '../components/QrDialog.tsx';
@@ -18,6 +19,7 @@ import { ReportDialog, type ReportRequest } from '../components/ReportDialog.tsx
 import { useT } from '../i18n.ts';
 import { isSignedIn } from '../lib/account.ts';
 import { goneLine, lifeYears, longDate, plainNumber, relativeDay } from '../lib/format.ts';
+import { lanternBack } from '../lib/lantern-back.ts';
 import { useNarrow, useReducedMotion, useTitle } from '../lib/hooks.ts';
 import { takeInitialMemorial } from '../lib/initial-data.ts';
 import { portraitUrl } from '../lib/portrait.ts';
@@ -81,7 +83,7 @@ export default function MemorialPage() {
   return (
     <div className="page-dusk-shrine">
       <main id="main" className="page-narrow">
-        {state.status === 'loading' && <p className="shrine-status" role="status">…</p>}
+        {state.status === 'loading' && <Loading />}
         {state.status === 'private' && (
           <Notice title={t('memorial.private.title')} body={t('memorial.private.body')} />
         )}
@@ -290,7 +292,6 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
   const blurred = Boolean(photo?.sensitive && !showSensitive);
   const canShow3d = quality.webgl2 && !webglFailed && !blurred;
   const show3dLantern = lanternMode === '3d' && canShow3d;
-  const plaqueSubtitle = [lifeYears(memorial), place].filter(Boolean).join(' · ');
   const fallbackPortrait = portraitUrl(memorial.species, slug);
 
   const staticCapizFrame = (
@@ -483,7 +484,8 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
                 <Suspense fallback={staticCapizFrame}>
                   <MemorialLanternStage
                     name={name}
-                    subtitle={plaqueSubtitle}
+                    subtitle={lifeYears(memorial)}
+                    back={lanternBack(memorial, place, t, lang)}
                     photoUrl={photo?.large ?? null}
                     fallbackPortraitUrl={fallbackPortrait}
                     quality={quality}
@@ -492,10 +494,10 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
                     sampaguitaAt={sampaguitaBurst}
                     favouriteAt={favouriteBurst}
                     lightsCount={counts.lights}
+                    sampaguitaCount={counts.sampaguita}
                     ariaLabel={t('memorial.lanternStage.label', { name })}
                     replayLabel={t('memorial.lanternStage.replay')}
-                    openLabel={t('memorial.lanternStage.open')}
-                    closeLabel={t('memorial.lanternStage.close')}
+                    turnLabel={t('memorial.lanternStage.turn')}
                     photoViewLabel={t('memorial.lanternStage.photoView')}
                     dragHint={t('memorial.lanternStage.dragHint')}
                     zoomInLabel={t('home.zoomIn')}

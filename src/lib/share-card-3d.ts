@@ -4,8 +4,10 @@ import { CARD_HEIGHT, CARD_WIDTH } from './photo.ts';
 import { cardJpeg, cardPng, drawShareCardTypography, fontsReady, type CardTypography } from './share-card.ts';
 
 export const CARD_VIEW_OFFSET_X = -0.22;
-export const CARD_DISTANCE_SCALE = 1.16;
-export const CARD_LOOK_AT_Y = 0.14;
+export const CARD_DISTANCE_SCALE = 1.08;
+export const CARD_LOOK_AT_Y = -0.12;
+/** Sampaguita on the card's lantern. */
+export const CARD_FLOWERS = 9;
 export const CARD_DEFAULT_YAW = 0.14;
 export const CARD_DEFAULT_PITCH = 0.05;
 
@@ -17,8 +19,11 @@ export interface ShareCard3DInput extends CardTypography {
   lightsCount?: number;
 }
 
-const GIF_WIDTH = 560;
-const GIF_HEIGHT = 294;
+const PNG_EXPORT_WIDTH = CARD_WIDTH * 2;
+const PNG_EXPORT_HEIGHT = CARD_HEIGHT * 2;
+
+const GIF_WIDTH = 960;
+const GIF_HEIGHT = 504;
 
 const yieldTick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
@@ -45,16 +50,18 @@ function makeTypographyLayer(content: CardTypography, width: number, height: num
   return overlay;
 }
 
-/** Renders a full-resolution 1200x630 still of the 3D Rising Capiz Bell-Lantern share card. */
+/** Renders a crisp high-resolution still of the 3D capiz lantern share card. */
 export async function renderShareCard3DCanvas(
   input: ShareCard3DInput,
-  size: { width: number; height: number } = { width: CARD_WIDTH, height: CARD_HEIGHT },
+  size: { width: number; height: number } = { width: PNG_EXPORT_WIDTH, height: PNG_EXPORT_HEIGHT },
+  options?: { dpr?: number },
 ): Promise<HTMLCanvasElement> {
   await fontsReady();
 
+  const dpr = options?.dpr ?? 1;
   const glCanvas = document.createElement('canvas');
-  glCanvas.width = size.width;
-  glCanvas.height = size.height;
+  glCanvas.width = Math.round(size.width * dpr);
+  glCanvas.height = Math.round(size.height * dpr);
 
   const controller = createRisingBellScene({
     canvas: glCanvas,
@@ -64,8 +71,9 @@ export async function renderShareCard3DCanvas(
     photoSource: input.photoSource ?? null,
     fallbackPortraitUrl: input.fallbackPortraitUrl,
     lightsCount: input.lightsCount ?? 12,
+    sampaguitaCount: CARD_FLOWERS,
     antialias: true,
-    dpr: 1,
+    dpr,
     highQuality: true,
     preserveDrawingBuffer: true,
     viewOffsetX: CARD_VIEW_OFFSET_X,
@@ -77,7 +85,7 @@ export async function renderShareCard3DCanvas(
     controller.resize(size.width, size.height);
     await controller.ready;
     controller.renderFrame({
-      openProgress: 1,
+      wake: 1,
       time: 1.4,
       dt: 0,
       orbitYaw: CARD_DEFAULT_YAW,
@@ -90,6 +98,8 @@ export async function renderShareCard3DCanvas(
     out.height = size.height;
     const ctx = out.getContext('2d');
     if (!ctx) throw new Error('no canvas');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(glCanvas, 0, 0, size.width, size.height);
 
     const overlay = makeTypographyLayer(input, size.width, size.height);
@@ -102,18 +112,26 @@ export async function renderShareCard3DCanvas(
 }
 
 export async function renderShareCardPng(input: ShareCard3DInput): Promise<Blob> {
-  const canvas = await renderShareCard3DCanvas(input);
+  const canvas = await renderShareCard3DCanvas(
+    input,
+    { width: PNG_EXPORT_WIDTH, height: PNG_EXPORT_HEIGHT },
+    { dpr: 1 },
+  );
   return cardPng(canvas);
 }
 
 export async function renderShareCardJpeg3D(input: ShareCard3DInput): Promise<Blob> {
-  const canvas = await renderShareCard3DCanvas(input);
+  // 2x supersampled WebGL -> crisp 1200x630 Facebook/Messenger OG JPEG
+  const canvas = await renderShareCard3DCanvas(
+    input,
+    { width: CARD_WIDTH, height: CARD_HEIGHT },
+    { dpr: 2 },
+  );
   return cardJpeg(canvas);
 }
 
 /**
- * Captures the live 3D Rising Capiz Bell-Lantern opening animation (closed -> rising shade ->
- * glowing portrait reveal with drifting fireflies) and encodes a looping GIF89a animation.
+ * Captures the 3D capiz lantern waking (dim -> fireflies slip in -> glowing) and encodes a crisp HD looping GIF89a.
  */
 export async function renderShareCardGif(
   input: ShareCard3DInput,
@@ -123,9 +141,10 @@ export async function renderShareCardGif(
   onProgress?.(0.02);
   await fontsReady();
 
+  const gifDpr = 1.5;
   const glCanvas = document.createElement('canvas');
-  glCanvas.width = GIF_WIDTH;
-  glCanvas.height = GIF_HEIGHT;
+  glCanvas.width = Math.round(GIF_WIDTH * gifDpr);
+  glCanvas.height = Math.round(GIF_HEIGHT * gifDpr);
 
   const controller = createRisingBellScene({
     canvas: glCanvas,
@@ -135,9 +154,10 @@ export async function renderShareCardGif(
     photoSource: input.photoSource ?? null,
     fallbackPortraitUrl: input.fallbackPortraitUrl,
     lightsCount: input.lightsCount ?? 12,
+    sampaguitaCount: CARD_FLOWERS,
     antialias: true,
-    dpr: 1,
-    highQuality: false,
+    dpr: gifDpr,
+    highQuality: true,
     preserveDrawingBuffer: true,
     viewOffsetX: CARD_VIEW_OFFSET_X,
     distanceScale: CARD_DISTANCE_SCALE,
@@ -158,34 +178,23 @@ export async function renderShareCardGif(
     work.height = GIF_HEIGHT;
     const ctx = work.getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error('no canvas');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     // 30-frame choreography (~2.9s smooth loop):
-    // 0..3: gentle closed lantern swaying in dusk breeze
-    // 4..16: capiz bell-shade glides upward revealing portrait
-    // 17..29: open lantern glowing with drifting fireflies + subtle orbit breath
+    // 0..1: the lantern asleep, swaying in the dusk breeze
+    // 2..19: fireflies slip in and its light grows
+    // 20..29: alight, with a subtle orbit breath
     const totalFrames = 30;
     for (let i = 0; i < totalFrames; i++) {
-      let openProgress = 1;
-      let delayCs = 9;
-      if (i < 4) {
-        openProgress = 0;
-        delayCs = 9;
-      } else if (i < 17) {
-        openProgress = (i - 3) / 13;
-        delayCs = 8;
-      } else if (i === totalFrames - 1) {
-        openProgress = 1;
-        delayCs = 18;
-      } else {
-        openProgress = 1;
-        delayCs = 9;
-      }
+      const wake = Math.max(0, Math.min(1, (i - 1) / 19));
+      const delayCs = i === totalFrames - 1 ? 18 : 9;
 
       const time = i * 0.12;
       const gentleYaw = CARD_DEFAULT_YAW + Math.sin((i / totalFrames) * Math.PI * 2) * 0.09;
 
       controller.renderFrame({
-        openProgress,
+        wake,
         time,
         dt: 0.12,
         orbitYaw: gentleYaw,

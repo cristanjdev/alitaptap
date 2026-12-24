@@ -1,4 +1,5 @@
 import '@fontsource-variable/fraunces';
+import '@fontsource-variable/fraunces/wght-italic.css';
 import '@fontsource-variable/plus-jakarta-sans';
 import './styles.css';
 import './i18n.ts';
@@ -8,6 +9,7 @@ import { createBrowserRouter, Link, useRouteError, type RouteObject } from 'reac
 import { RouterProvider } from 'react-router/dom';
 import { withLang } from '../shared/paths.ts';
 import { Layout } from './components/Layout.tsx';
+import { LoadingPage } from './components/Loading.tsx';
 import { PageScrollbar } from './components/PageScrollbar.tsx';
 import { useT } from './i18n.ts';
 import HomePage from './pages/HomePage.tsx';
@@ -48,12 +50,12 @@ const pages = (): RouteObject[] => [
   { path: 'privacy', element: <InfoPage page="privacy" /> },
   { path: 'terms', element: <InfoPage page="terms" /> },
   // Loaded on demand: most visitors only open memorials and walk the parks.
-  { path: 'make', lazy: async () => ({ Component: (await import('./pages/MakePage.tsx')).default }) },
-  { path: 'sign-in', lazy: async () => ({ Component: (await import('./pages/AccountPage.tsx')).default }) },
-  { path: 'edit/:slug', lazy: async () => ({ Component: (await import('./pages/EditPage.tsx')).default }) },
-  { path: 'family/:slug', lazy: async () => ({ Component: (await import('./pages/FamilyPage.tsx')).default }) },
-  { path: 'reminders/off/:id', lazy: async () => ({ Component: (await import('./pages/RemindersOffPage.tsx')).default }) },
-  { path: 'invite/:token', lazy: async () => ({ Component: (await import('./pages/InvitePage.tsx')).default }) },
+  { path: 'make', HydrateFallback: LoadingPage, lazy: async () => ({ Component: (await import('./pages/MakePage.tsx')).default }) },
+  { path: 'sign-in', HydrateFallback: LoadingPage, lazy: async () => ({ Component: (await import('./pages/AccountPage.tsx')).default }) },
+  { path: 'edit/:slug', HydrateFallback: LoadingPage, lazy: async () => ({ Component: (await import('./pages/EditPage.tsx')).default }) },
+  { path: 'family/:slug', HydrateFallback: LoadingPage, lazy: async () => ({ Component: (await import('./pages/FamilyPage.tsx')).default }) },
+  { path: 'reminders/off/:id', HydrateFallback: LoadingPage, lazy: async () => ({ Component: (await import('./pages/RemindersOffPage.tsx')).default }) },
+  { path: 'invite/:token', HydrateFallback: LoadingPage, lazy: async () => ({ Component: (await import('./pages/InvitePage.tsx')).default }) },
   { path: '*', element: <NotFoundPage /> },
 ];
 

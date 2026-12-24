@@ -26,10 +26,11 @@ interface Rgb {
   b: number;
 }
 
-/** Builds a 256-color palette across sampled pixels using Median Cut. */
+/** Builds a 256-color palette across sampled pixels using perceptually weighted Median Cut. */
 function buildPalette(frames: readonly ImageData[]): Uint8Array {
   const samples: Rgb[] = [];
-  const stride = Math.max(4, Math.floor((frames[0]!.width * frames[0]!.height * frames.length) / 28000)) * 4;
+  const totalPixels = frames[0]!.width * frames[0]!.height * frames.length;
+  const stride = Math.max(4, Math.floor(totalPixels / 48000)) * 4;
   for (const frame of frames) {
     const data = frame.data;
     for (let i = 0; i < data.length; i += stride) {
@@ -54,11 +55,11 @@ function buildPalette(frames: readonly ImageData[]): Uint8Array {
       if (p.b < minB) minB = p.b;
       if (p.b > maxB) maxB = p.b;
     }
-    const rR = maxR - minR;
-    const rG = maxG - minG;
-    const rB = maxB - minB;
+    const rR = (maxR - minR) * 1.4;
+    const rG = (maxG - minG) * 2.0;
+    const rB = (maxB - minB) * 1.0;
     const range = Math.max(rR, rG, rB);
-    const channel: 'r' | 'g' | 'b' = rR >= rG && rR >= rB ? 'r' : rG >= rB ? 'g' : 'b';
+    const channel: 'r' | 'g' | 'b' = rG >= rR && rG >= rB ? 'g' : rR >= rB ? 'r' : 'b';
     return { items, range, channel };
   };
 
@@ -137,7 +138,7 @@ function quantizeFrame(frame: ImageData, lut: Uint8Array): Uint8Array {
   for (let y = 0; y < height; y++) {
     const rowOffset = (y & 3) << 2;
     for (let x = 0; x < width; x++) {
-      const d = (BAYER_4X4[rowOffset | (x & 3)]! - 7.5) * 0.85;
+      const d = (BAYER_4X4[rowOffset | (x & 3)]! - 7.5) * 0.5;
       const r = Math.max(0, Math.min(255, data[p]! + d)) >> 3;
       const g = Math.max(0, Math.min(255, data[p + 1]! + d)) >> 3;
       const b = Math.max(0, Math.min(255, data[p + 2]! + d)) >> 3;

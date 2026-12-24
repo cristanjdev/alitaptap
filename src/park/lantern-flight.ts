@@ -1,0 +1,224 @@
+/**
+ * The way from a lantern in the park to its close-up and back. The park and the close-up are
+ * two 3D scenes; what makes them read as one is that the park's camera flies to exactly where
+ * the close-up's camera starts, so when one fades into the other the lantern does not move on
+ * screen. Both scenes take their numbers from here. Plain maths, no three.js, so it is tested
+ * without a browser.
+ */
+
+type Vec3 = [number, number, number];
+
+/** The park's lanterns are the close-up's lantern at this size (metres per close-up unit). */
+export const LANTERN_SCALE = 0.34;
+
+/** How the close-up frames the lantern at rest. */
+export const CLOSEUP_FOV = 38;
+export const CLOSEUP_YAW = 0.15;
+export const CLOSEUP_PITCH = 0.06;
+export const CLOSEUP_LOOK_Y = -0.2;
+
+/** A lantern's string is tied to its bough this far above the lantern's middle, in metres. */
+export const STRING_TOP = 1;
+
+export interface Insets {
+  top: number;
+  bottom: number;
+}
+
+const DEG = Math.PI / 180;
+const lerp = (a: number, b: number, k: number): number => a + (b - a) * k;
+export const clamp01 = (x: number): number => Math.max(0, Math.min(1, x));
+export const easeInOut = (x: number): number => {
+  const k = clamp01(x);
+  return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+};
+function smoothstep(from: number, to: number, x: number): number {
+  const k = clamp01((x - from) / (to - from));
+  return k * k * (3 - 2 * k);
+}
+
+/**
+ * The close-up camera's distance: the whole lantern, 3.3 tall with a little string and 2.34 wide,
+ * fits between the controls above and below.
+ */
+export function closeupDistance(viewW: number, viewH: number, insets: Insets, distanceScale = 1): number {
+  const pad = 18;
+  const safeH = Math.max(viewH * 0.38, viewH - insets.top - insets.bottom - pad);
+  const safeFrac = Math.min(1, safeH / viewH);
+  const tanHalfFov = Math.tan(CLOSEUP_FOV * DEG * 0.5);
+  const vertical = 3.4 / (2 * tanHalfFov * safeFrac);
+  const horizontal = 2.5 / (2 * tanHalfFov * Math.max(0.35, viewW / viewH) * 0.88);
+  return Math.max(5.6, vertical, horizontal) * distanceScale;
+}
+
+/** How far down (CSS px) the picture's centre moves so the lantern sits midway between the controls. */
+export const closeupOffsetY = (insets: Insets): number => (insets.bottom - insets.top) * 0.5;
+
+export interface CameraPose {
+  position: Vec3;
+  target: Vec3;
+}
+
+/** The close-up camera around a lantern at the origin. */
+export function closeupPose(distance: number, yaw = CLOSEUP_YAW, pitch = CLOSEUP_PITCH, lookY = CLOSEUP_LOOK_Y): CameraPose {
+  return {
+    position: [
+      Math.sin(yaw) * Math.cos(pitch) * distance,
+      lookY + 0.16 + Math.sin(pitch) * distance,
+      Math.cos(yaw) * Math.cos(pitch) * distance,
+    ],
+    target: [0, lookY, 0],
+  };
+}
+
+/** The same pose around a lantern hanging in the park, at the park's scale and facing `facing`. */
+export function poseInPark(pose: CameraPose, lantern: { x: number; y: number; z: number }, facing: number): CameraPose {
+  const place = ([x, y, z]: Vec3): Vec3 => {
+    const cos = Math.cos(facing);
+    const sin = Math.sin(facing);
+    return [
+      lantern.x + LANTERN_SCALE * (x * cos + z * sin),
+      lantern.y + LANTERN_SCALE * y,
+      lantern.z + LANTERN_SCALE * (-x * sin + z * cos),
+    ];
+  };
+  return { position: place(pose.position), target: place(pose.target) };
+}
+
+/** The four numbers of a perspective matrix that depend on the lens and the canvas: [0], [5], [8], [9]. */
+export type Lens = [number, number, number, number];
+
+export interface Rect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** An ordinary centred lens. */
+export function plainLens(fov: number, canvas: Rect): Lens {
+  const f = 1 / Math.tan(fov * DEG * 0.5);
+  return [f / (canvas.width / canvas.height), f, 0, 0];
+}
+
+/**
+ * The close-up's lens as seen through the park's canvas, which is smaller than the close-up's
+ * (the park starts below the site header).
+ */
+export function closeupLens(view: Rect, canvas: Rect, offsetY: number): Lens {
+  const focal = view.height / (2 * Math.tan(CLOSEUP_FOV * DEG * 0.5));
+  const centreX = view.left + view.width / 2 - canvas.left;
+  const centreY = view.top + view.height / 2 - offsetY - canvas.top;
+  return [
+    (2 * focal) / canvas.width,
+    (2 * focal) / canvas.height,
+    1 - (2 * centreX) / canvas.width,
+    (2 * centreY) / canvas.height - 1,
+  ];
+}
+
+/** Everything a camera needs, as one list of numbers: position, target, lens. */
+export type Shot = [number, number, number, number, number, number, number, number, number, number];
+
+export const shotOf = (pose: CameraPose, lens: Lens): Shot => [...pose.position, ...pose.target, ...lens];
+
+interface Spot {
+  x: number;
+  z: number;
+}
+
+/** How far the camera keeps from trunks and the plaza lamp, in metres. */
+const CLEARANCE = 2;
+const STEPS = 24;
+
+/** Swings around the lantern's own tree, `k` from 0 to 1. */
+function swing(from: Shot, to: Shot, k: number, tree: Spot): Spot {
+  const angleFrom = Math.atan2(from[0] - tree.x, from[2] - tree.z);
+  const angleTo = Math.atan2(to[0] - tree.x, to[2] - tree.z);
+  const turn = Math.atan2(Math.sin(angleTo - angleFrom), Math.cos(angleTo - angleFrom));
+  const angle = angleFrom + turn * k;
+  const radius = lerp(Math.hypot(from[0] - tree.x, from[2] - tree.z), Math.hypot(to[0] - tree.x, to[2] - tree.z), k);
+  return { x: tree.x + Math.sin(angle) * radius, z: tree.z + Math.cos(angle) * radius };
+}
+
+/** How far to step aside at `at`, so the flight bends past whatever stands in its way. */
+function sidestep(from: Shot, to: Shot, k: number, tree: Spot, at: Spot, posts: readonly Spot[]): Spot {
+  const path = Array.from({ length: STEPS + 1 }, (_, i) => swing(from, to, i / STEPS, tree));
+  // The two ends stay where they are.
+  const free = smoothstep(0, 0.2, k) * smoothstep(0, 0.2, 1 - k);
+  const aside = { x: 0, z: 0 };
+  for (const post of posts) {
+    if (post.x === tree.x && post.z === tree.z) continue;
+    let near = 0;
+    let gap = Infinity;
+    for (let i = 0; i <= STEPS; i++) {
+      const d = Math.hypot(path[i]!.x - post.x, path[i]!.z - post.z);
+      if (d < gap) [gap, near] = [d, i];
+    }
+    if (gap >= CLEARANCE || near === 0 || near === STEPS) continue;
+    // Square to the path, on the side it already passes, for the whole flight.
+    const before = path[near - 1]!;
+    const after = path[near + 1]!;
+    const along = Math.hypot(after.x - before.x, after.z - before.z) || 1;
+    const nx = (after.z - before.z) / along;
+    const nz = -(after.x - before.x) / along;
+    const point = path[near]!;
+    const side = (point.x - post.x) * nx + (point.z - post.z) * nz;
+    const push = side < 0 ? -CLEARANCE - side : CLEARANCE - side;
+    const away = Math.hypot(at.x - point.x, at.z - point.z);
+    const much = push * free * (1 - smoothstep(0, CLEARANCE * 3, away));
+    aside.x += nx * much;
+    aside.z += nz * much;
+  }
+  return aside;
+}
+
+/**
+ * A point of the flight, `k` from 0 (walking view) to 1 (close-up). The camera swings around
+ * the lantern's tree instead of cutting through it, passes beside any `posts` on the way, and
+ * turns to the lantern before it arrives.
+ */
+export function flightShot(from: Shot, to: Shot, k: number, tree: Spot, posts: readonly Spot[] = []): Shot {
+  if (k <= 0) return from;
+  if (k >= 1) return to;
+  const at = swing(from, to, k, tree);
+  const aside = sidestep(from, to, k, tree, at, posts);
+  const look = 1 - (1 - k) * (1 - k);
+  const shot = from.map((value, i) => lerp(value, to[i]!, i >= 3 && i <= 5 ? look : k)) as Shot;
+  shot[0] = at.x + aside.x;
+  shot[2] = at.z + aside.z;
+  return shot;
+}
+
+/** Seconds a flight takes: a little longer from across the park. */
+export const flightSeconds = (metres: number): number => 0.65 + Math.min(0.45, metres * 0.015);
+
+/**
+ * The flight as it is now: plain state that the page sets and the park's camera reads every
+ * frame, like the rest of ParkController.
+ */
+export interface LanternFlight {
+  /** The lantern to fly to, or the one being left. */
+  slug: string | null;
+  /** Fly to the lantern (true), or back to the visitor. */
+  toLantern: boolean;
+  /** 0 at the visitor, 1 at the lantern. */
+  progress: number;
+  /** Be at the lantern on the next frame: set while the close-up still hides the park. */
+  jump: boolean;
+  /** Where the close-up is on the page, and its controls' heights. */
+  view: Rect | null;
+  insets: Insets;
+  /** Called on every frame the camera is at the lantern, while flying to it. */
+  onArrive: (() => void) | null;
+}
+
+export const createFlight = (): LanternFlight => ({
+  slug: null,
+  toLantern: false,
+  progress: 0,
+  jump: false,
+  view: null,
+  insets: { top: 120, bottom: 144 },
+  onArrive: null,
+});

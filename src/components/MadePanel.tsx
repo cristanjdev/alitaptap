@@ -81,7 +81,6 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
   const petKind = memorial.breed?.trim() || t(`species.${memorial.species}`);
   const years = lifeYears(memorial);
   const cardLine = shareCardBio({ kind: petKind, place, years });
-  const plaqueSubtitle = [years, place].filter(Boolean).join(' · ');
   const usablePhotoUrl = memorial.photo?.large && !memorial.photo.sensitive ? memorial.photo.large : null;
   const fallbackPortrait = portraitUrl(memorial.species, slug);
   const exportKey = `${slug}|${name}|${cardLine}|${usablePhotoUrl ?? ''}|${memorial.counts.lights}`;
@@ -148,7 +147,7 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
     line: cardLine,
     eyebrow: t('made.cardEyebrow'),
     host: window.location.host,
-    subtitle: plaqueSubtitle,
+    subtitle: years,
     photoUrl: usablePhotoUrl,
     fallbackPortraitUrl: fallbackPortrait,
     lightsCount: memorial.counts.lights,
@@ -322,7 +321,7 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
               line={cardLine}
               eyebrow={t('made.cardEyebrow')}
               host={window.location.host}
-              subtitle={plaqueSubtitle}
+              subtitle={years}
               photoUrl={usablePhotoUrl}
               fallbackPortraitUrl={fallbackPortrait}
               lightsCount={memorial.counts.lights}

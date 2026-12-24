@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { memorialPath, withLang } from '../../shared/paths.ts';
-import { placeName } from '../../shared/places.ts';
 import type { OwnPet } from '../../shared/types.ts';
 import { api, errorKey } from '../api.ts';
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { Loading } from '../components/Loading.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { SignInForm, type SignInStage } from '../components/SignInForm.tsx';
 import { useT } from '../i18n.ts';
@@ -67,42 +67,64 @@ export default function AccountPage() {
     <div className="page-light">
       {state.status === 'ready' ? (
         <main id="main" className="page-shell account-page">
-          <header className="page-hero account-hero">
-            <div className="page-hero-inner">
-              <div className="account-hero-row">
-                <div className="account-hero-title">
-                  <h1>{t('account.title')}</h1>
-                </div>
-                <div className="account-hero-end">
-                  <div className="account-email-row">
-                    <span className="account-identity" aria-label={t('account.signedInAs', { email: state.email })}>
-                      <span className="account-avatar" aria-hidden="true">
-                        {[...state.email.trim()][0]?.toUpperCase() || 'A'}
-                      </span>
-                      <strong className="account-email">{state.email}</strong>
-                    </span>
-                    <button type="button" className="account-signout" onClick={() => void signOut()}>
-                      {t('account.signOut')}
-                    </button>
-                  </div>
-                  {state.pets.length > 0 && (
-                    <Link to={withLang('/make', lang)} className="btn btn-gold btn-lg">
-                      {t('header.makeMemorial')}
-                    </Link>
-                  )}
-                </div>
-              </div>
-            </div>
-          </header>
-
           <div className="page-wide account-body">
-            {deleted && (
-              <p className="owner-note account-deleted-note" role="status">
-                {t('account.deleted', { name: deleted })}
-              </p>
-            )}
-            <div className="account-grid">
+            <div className="account-layout">
+              <aside className="account-rail" aria-label={t('account.eyebrow')}>
+                <div className="account-rail-profile">
+                  <div className="account-rail-id" aria-label={t('account.signedInAs', { email: state.email })}>
+                    <span className="account-avatar" aria-hidden="true">
+                      {[...state.email.trim()][0]?.toUpperCase() || 'A'}
+                    </span>
+                    <div className="account-rail-meta">
+                      <span className="account-rail-eyebrow">{t('account.eyebrow')}</span>
+                      <strong className="account-email">{state.email}</strong>
+                    </div>
+                  </div>
+                  <div className="account-rail-stats">
+                    <div className="account-rail-stat">
+                      <strong>{state.pets.length}</strong>
+                      <span>{t('account.statsMemorials')}</span>
+                    </div>
+                    <div className="account-rail-stat">
+                      <strong>{state.pets.filter((p) => p.visibility === 'public' && p.status === 'published').length}</strong>
+                      <span>{t('account.statsInParks')}</span>
+                    </div>
+                  </div>
+                  <button type="button" className="account-signout-btn" onClick={() => void signOut()}>
+                    {t('account.signOut')}
+                  </button>
+                </div>
+
+                <section className="account-rail-data" aria-labelledby="account-data-title">
+                  <div className="account-data-head">
+                    <h2 id="account-data-title">{t('account.data.title')}</h2>
+                    <p>{t('account.data.body')}</p>
+                  </div>
+                  {/* A plain link: the Worker answers with a file to save, signed in by its cookie. */}
+                  <a className="btn btn-outline account-data-btn" href="/api/me/export" download>
+                    <Icon name="download" size={16} />
+                    {t('account.data.download')}
+                  </a>
+                  <p className="account-data-note">{t('account.data.delete')}</p>
+                </section>
+              </aside>
+
               <div className="account-main">
+                <header className="account-main-head">
+                  <h1>{t('account.title')}</h1>
+                  {state.pets.length > 0 && (
+                    <span className="account-main-count">
+                      {t('account.count', { count: state.pets.length })}
+                    </span>
+                  )}
+                </header>
+
+                {deleted && (
+                  <p className="owner-note account-deleted-note" role="status">
+                    {t('account.deleted', { name: deleted })}
+                  </p>
+                )}
+
                 {state.pets.length === 0 ? (
                   <section className="account-empty" aria-label={t('account.title')}>
                     <svg className="account-empty-bough" viewBox="0 0 800 220" preserveAspectRatio="none" aria-hidden="true">
@@ -129,12 +151,12 @@ export default function AccountPage() {
                     {state.pets.map((pet) => (
                       <li key={pet.slug} className="account-pet-card">
                         <Link to={memorialPath(pet.slug, lang)} className="account-pet-top">
-                          <PetPortrait slug={pet.slug} species={pet.species} photo={pet.photo} alt="" size={68} />
+                          <span className="account-pet-media">
+                            <PetPortrait slug={pet.slug} species={pet.species} photo={pet.photo} alt="" size={128} />
+                          </span>
                           <span className="account-pet-info">
                             <span className="account-pet-name">{pet.name}</span>
-                            <span className="account-pet-meta">
-                              {[t(`species.${pet.species}`), placeName(pet.place), t(`account.visibility.${pet.visibility}`)].filter(Boolean).join(' · ')}
-                            </span>
+                            <span className="account-pet-meta">{t(`species.${pet.species}`)}</span>
                             <span className="own-pet-badges">
                               <span className={`own-pet-status ${pet.status}`}>{t(`account.status.${pet.status}`)}</span>
                               {pet.role === 'family' && <span className="own-pet-status family">{t('account.familyBadge')}</span>}
@@ -162,22 +184,16 @@ export default function AccountPage() {
                         </div>
                       </li>
                     ))}
+                    <li className="account-add-item">
+                      <Link to={withLang('/make', lang)} className="account-add-card">
+                        <span className="account-add-plus" aria-hidden="true">+</span>
+                        <span className="account-add-title">{t('account.addTitle')}</span>
+                        <span className="account-add-hint">{t('account.addHint')}</span>
+                      </Link>
+                    </li>
                   </ul>
                 )}
               </div>
-
-              <aside className="account-data-card" aria-labelledby="account-data-title">
-                <div className="account-data-head">
-                  <h2 id="account-data-title">{t('account.data.title')}</h2>
-                  <p>{t('account.data.body')}</p>
-                </div>
-                {/* A plain link: the Worker answers with a file to save, signed in by its cookie. */}
-                <a className="btn btn-outline account-data-btn" href="/api/me/export" download>
-                  <Icon name="download" size={16} />
-                  {t('account.data.download')}
-                </a>
-                <p className="account-data-note">{t('account.data.delete')}</p>
-              </aside>
             </div>
           </div>
         </main>
@@ -212,7 +228,7 @@ export default function AccountPage() {
         </main>
       ) : (
         <main id="main" className="page-narrow account-page">
-          {state.status === 'loading' && <p className="muted" role="status">…</p>}
+          {state.status === 'loading' && <Loading />}
 
           {state.status === 'error' && (
             <div className="notice">

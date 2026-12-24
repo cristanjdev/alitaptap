@@ -8,6 +8,7 @@ import { ApiError, api, errorKey } from '../api.ts';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { LanternPreviewCard } from '../components/LanternPreviewCard.tsx';
+import { Loading } from '../components/Loading.tsx';
 import { AboutFields, draftOf, EMPTY_FIELDS, StoryFields, useParkFor, type Fields } from '../components/MemorialFields.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { PhotoCrop } from '../components/PhotoCrop.tsx';
@@ -214,7 +215,7 @@ export default function MakePage() {
               seed: pet.name,
               host: window.location.host,
             },
-            { subtitle: [petYears, petPlace].filter(Boolean).join(' · ') },
+            { subtitle: petYears },
           );
           form.append('card', card, 'card.jpg');
         }
@@ -470,7 +471,7 @@ export default function MakePage() {
                 </div>
 
                 <div className="save-sheet is-signin">
-                  <div className="save-sheet-top">
+                  <div className="save-sheet-bar">
                     <button type="button" className="save-back-btn" onClick={() => goToStep(2)} disabled={saving !== null}>
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                         <line x1="19" y1="12" x2="5" y2="12" />
@@ -478,33 +479,38 @@ export default function MakePage() {
                       </svg>
                       {t('make.back')}
                     </button>
-                    <h2 id="make-step-title" ref={heading} tabIndex={-1} className="save-sheet-heading">
-                      {signInStage === 'code'
-                        ? t('signIn.codeTitle')
-                        : signInStage === 'register'
-                          ? t('make.save.registerTitle')
-                          : signInStage === 'forgot'
-                            ? t('signIn.forgotTitle')
-                            : t('make.save.title')}
-                    </h2>
+                    <span className="save-step-pill">{t('make.save.finalStep')}</span>
                   </div>
 
-                  <div className="save-sheet-body is-centered">
-                    {account.checked && !saving && signInStage !== 'code' && (
-                      account.ended ? (
-                        <p className="save-sheet-intro" role="alert">{t('make.save.signInEnded')}</p>
-                      ) : (
-                        <p className="muted save-sheet-intro">{t('make.save.intro')}</p>
-                      )
-                    )}
+                  <div className="save-sheet-body is-editorial">
+                    <div className="save-sheet-header">
+                      <h2 id="make-step-title" ref={heading} tabIndex={-1} className="save-sheet-heading">
+                        {signInStage === 'code'
+                          ? t('signIn.codeTitle')
+                          : signInStage === 'register'
+                            ? t('make.save.registerTitle')
+                            : signInStage === 'forgot'
+                              ? t('signIn.forgotTitle')
+                              : t('make.save.title')}
+                      </h2>
+                      {account.checked && !saving && signInStage !== 'code' && (
+                        account.ended ? (
+                          <p className="save-sheet-intro" role="alert">{t('make.save.signInEnded')}</p>
+                        ) : (
+                          <p className="muted save-sheet-intro">{t('make.save.intro')}</p>
+                        )
+                      )}
+                    </div>
                     {!account.checked ? (
-                      <p className="muted" role="status">…</p>
+                      <Loading size="small" />
                     ) : saving ? (
                       <p role="status">{saving === 'preparing' ? t('make.save.preparing') : t('make.save.saving')}</p>
                     ) : (
                       <SignInForm
                         initialStage={signInStage === 'code' ? 'register' : signInStage}
                         verifyLabel={t('signIn.verifyAndSave')}
+                        registerSubmitLabel={t('make.save.createAndSave')}
+                        showModeTabs
                         onStageChange={setSignInStage}
                         onSignedIn={(email) => {
                           setAccount({ checked: true, email });
@@ -517,7 +523,13 @@ export default function MakePage() {
                   <div className="save-sheet-foot is-legal-only">
                     {saveError && <p className="form-error" role="alert">{saveError}</p>}
                     <p className="muted small-print save-sheet-legal">
-                      {t('make.save.privacy')} <Link to={withLang('/terms', lang)}>{t('footer.terms')}</Link> · <Link to={withLang('/privacy', lang)}>{t('footer.privacy')}</Link>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                      </svg>
+                      <span>
+                        {t('make.save.privacy')} <Link to={withLang('/terms', lang)}>{t('footer.terms')}</Link> · <Link to={withLang('/privacy', lang)}>{t('footer.privacy')}</Link>
+                      </span>
                     </p>
                   </div>
                 </div>

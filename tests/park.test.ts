@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
 import { GROVE_SIZE } from '../shared/types.ts';
 import { ATLAS_SIZE, atlasCapacity, tileRects, toUv } from '../src/park/atlas.ts';
+import { CHARACTER_MODELS, normalizeModelTransform } from '../src/park/character-loader.ts';
+import { CHARACTERS } from '../src/park/characters.ts';
 import {
   CAMERA_PIVOT_HEIGHT,
   createController,
@@ -26,6 +29,19 @@ import {
   pointInPolygon,
   standingSpot,
 } from '../src/park/layout.ts';
+import {
+  closeupDistance,
+  closeupLens,
+  closeupOffsetY,
+  closeupPose,
+  flightShot,
+  LANTERN_SCALE,
+  plainLens,
+  poseInPark,
+  shotOf,
+  type CameraPose,
+  type Lens,
+} from '../src/park/lantern-flight.ts';
 import { NavGrid } from '../src/park/navgrid.ts';
 
 describe('park layout', () => {
@@ -175,5 +191,114 @@ describe('third-person avatar camera', () => {
     const airborne = thirdPersonCamera(controller.player, CAMERA_PIVOT_HEIGHT + 0.5);
     expect(airborne.target[1]).toBeCloseTo(grounded.target[1] + 0.5, 5);
     expect(airborne.position[1]).toBeCloseTo(grounded.position[1] + 0.5, 5);
+  });
+});
+
+describe('character .glb loader & normalization', () => {
+  it('defines target heights and forward yaw offsets for all 5 playable characters', () => {
+    for (const id of CHARACTERS) {
+      const spec = CHARACTER_MODELS[id];
+      expect(spec.id).toBe(id);
+      expect(spec.targetHeight).toBeGreaterThan(0.5);
+      expect(spec.targetHeight).toBeLessThan(2.0);
+    }
+  });
+
+  it('normalizes an arbitrary external mesh to ground min.y = 0, centered X/Z, and exact target height', () => {
+    const raw = new THREE.Mesh(new THREE.BoxGeometry(2, 4, 2));
+    raw.position.set(3, 5, -2);
+    const wrapped = normalizeModelTransform(raw, 1.2, Math.PI);
+    const box = new THREE.Box3().setFromObject(wrapped);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    expect(box.min.y).toBeCloseTo(0, 4);
+    expect(size.y).toBeCloseTo(1.2, 4);
+    expect(center.x).toBeCloseTo(0, 4);
+    expect(center.z).toBeCloseTo(0, 4);
+  });
+});
+
+describe('flying to a lantern', () => {
+  type Point = [number, number, number];
+  /** Where a point lands on the page, in CSS px, for a camera looking at its target with +y up. */
+  const onPage = (point: Point, pose: CameraPose, lens: Lens, canvas: { left: number; top: number; width: number; height: number }) => {
+    const minus = (a: Point, b: Point): Point => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const dot = (a: Point, b: Point) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const unit = (a: Point): Point => a.map((v) => v / Math.hypot(...a)) as Point;
+    const back = unit(minus(pose.position, pose.target));
+    const right = unit([back[2], 0, -back[0]]);
+    const up: Point = [back[1] * right[2] - back[2] * right[1], back[2] * right[0] - back[0] * right[2], back[0] * right[1] - back[1] * right[0]];
+    const p = minus(point, pose.position);
+    const [x, y, z] = [dot(p, right), dot(p, up), dot(p, back)];
+    const ndcX = (lens[0] * x + lens[2] * z) / -z;
+    const ndcY = (lens[1] * y + lens[3] * z) / -z;
+    return [canvas.left + ((ndcX + 1) / 2) * canvas.width, canvas.top + ((1 - ndcY) / 2) * canvas.height];
+  };
+
+  it('ends where the close-up begins, to the pixel, on any screen', () => {
+    const layout = buildLayout('cebu');
+    for (const [width, height, header] of [[1536, 695, 64], [390, 760, 56], [844, 390, 56], [820, 1180, 64]] as const) {
+      const view = { left: 0, top: 0, width, height };
+      const canvas = { left: 0, top: header, width, height: height - header };
+      const insets = { top: 118, bottom: 84 };
+      const pose = closeupPose(closeupDistance(width, height, insets));
+      const offsetY = closeupOffsetY(insets);
+      const closeup = closeupLens(view, view, offsetY);
+      const park = closeupLens(view, canvas, offsetY);
+      for (const slot of [0, 17, 77]) {
+        const spot = layout.spots[slot]!;
+        const facing = 0.4 + slot;
+        const parkPose = poseInPark(pose, spot, facing);
+        // The dome, the photo's edge and the nameplate, in the close-up's units.
+        for (const [x, y, z] of [[0, 1.17, 0], [0.56, 0.02, 1.13], [-0.5, -1.26, 0.03]] as Point[]) {
+          const inPark = poseInPark({ position: [x, y, z], target: [0, 0, 0] }, spot, facing).position;
+          const a = onPage([x, y, z], pose, closeup, view);
+          const b = onPage(inPark, parkPose, park, canvas);
+          expect(b[0]).toBeCloseTo(a[0]!, 6);
+          expect(b[1]).toBeCloseTo(a[1]!, 6);
+          // And it is on the screen, clear of the controls.
+          expect(a[0]).toBeGreaterThan(0);
+          expect(a[0]).toBeLessThan(width);
+        }
+      }
+    }
+    expect(LANTERN_SCALE).toBeGreaterThan(0);
+  });
+
+  it('starts from the walking view and goes round the tree, not through it', () => {
+    const canvas = { left: 0, top: 64, width: 1000, height: 600 };
+    const tree = { x: 5, z: -3 };
+    const lens = plainLens(62, canvas);
+    const from = shotOf({ position: [5, 2.4, 3], target: [5, 1.5, 0] }, lens);
+    const to = shotOf({ position: [5.2, 2.8, -6.4], target: [5, 2.6, -4.3] }, [2, 3, 0, 0.1]);
+    expect(flightShot(from, to, 0, tree)).toEqual(from);
+    expect(flightShot(from, to, 1, tree)).toEqual(to);
+    for (let k = 0; k <= 1; k += 0.05) {
+      const [x, , z] = flightShot(from, to, k, tree);
+      expect(Math.hypot(x - tree.x, z - tree.z)).toBeGreaterThan(3);
+    }
+  });
+
+  it('passes beside the plaza lamp and other trunks, without a jump', () => {
+    const { spots, trees, plaza, spawn } = buildLayout('cebu');
+    const posts = [...trees, plaza];
+    const lens = plainLens(62, { left: 0, top: 64, width: 1000, height: 600 });
+    const start = { x: spawn.x, z: spawn.z + 5 };
+    const from = shotOf({ position: [start.x, 2.6, start.z], target: [0, 1.5, 0] }, lens);
+    for (const spot of spots.slice(0, 20)) {
+      const tree = trees[spot.tree]!;
+      const facing = Math.atan2(spot.x - tree.x, spot.z - tree.z);
+      const end = { x: spot.x + Math.sin(facing) * 2.3, z: spot.z + Math.cos(facing) * 2.3 };
+      const to = shotOf({ position: [end.x, 2.7, end.z], target: [spot.x, 2.6, spot.z] }, lens);
+      expect(flightShot(from, to, 0, tree, posts)).toEqual(from);
+      expect(flightShot(from, to, 1, tree, posts)).toEqual(to);
+      let last = from;
+      for (let k = 0.02; k < 1; k += 0.02) {
+        const shot = flightShot(from, to, k, tree, posts);
+        expect(Math.hypot(shot[0] - plaza.x, shot[2] - plaza.z)).toBeGreaterThan(1);
+        expect(Math.hypot(shot[0] - last[0], shot[2] - last[2])).toBeLessThan(2);
+        last = shot;
+      }
+    }
   });
 });

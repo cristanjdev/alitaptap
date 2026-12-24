@@ -1,12 +1,28 @@
-import { useEffect } from 'react';
-import { Outlet, useLocation, useNavigate } from 'react-router';
+import { useEffect, useState } from 'react';
+import { Outlet, useLocation, useNavigate, useNavigation } from 'react-router';
 import { stripLang, withLang } from '../../shared/paths.ts';
 import { rememberedLang, useT } from '../i18n.ts';
 import { Header } from './Header.tsx';
+import { LoadingPage } from './Loading.tsx';
 
 /** Pages on the dark 3D dusk world (home map, island parks, memorial shrines) use the dark header. */
 function isDarkPage(path: string): boolean {
   return path === '/' || path.startsWith('/park/') || path.startsWith('/m/');
+}
+
+/** True once the next page has been on its way for a moment; most arrive sooner and need no notice. */
+function useSlowNavigation(): boolean {
+  const moving = useNavigation().state !== 'idle';
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!moving) return;
+    const timer = window.setTimeout(() => setSlow(true), 250);
+    return () => {
+      window.clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [moving]);
+  return moving && slow;
 }
 
 export function Layout() {
@@ -14,6 +30,7 @@ export function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
   const path = stripLang(location.pathname);
+  const waiting = useSlowNavigation();
 
   useEffect(() => {
     document.documentElement.lang = lang === 'fil' ? 'fil' : 'en';
@@ -39,8 +56,8 @@ export function Layout() {
   return (
     <div className={isDarkPage(path) ? 'app dark-page' : 'app'}>
       <a className="skip-link" href="#main">{t('skip')}</a>
-      <Header dark={isDarkPage(path)} />
-      <Outlet />
+      <Header dark />
+      {waiting ? <LoadingPage /> : <Outlet />}
     </div>
   );
 }

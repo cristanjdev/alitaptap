@@ -7,6 +7,7 @@ import type { DatesTodayItem } from '../../shared/types.ts';
 import { api, errorKey } from '../api.ts';
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
+import { Loading } from '../components/Loading.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { useT } from '../i18n.ts';
 import { longDate } from '../lib/format.ts';
@@ -39,15 +40,10 @@ export default function DatesTodayPage() {
       <main id="main" className="page-shell">
         <header className="page-hero">
           <div className="page-hero-inner">
-            <div className="page-hero-row">
-              <div className="page-hero-title">
-                <p className="eyebrow dates-page-day">{todayLabel}</p>
-                <h1>{t('nav.datesToday')}</h1>
-                <p className="page-hero-lead">{t('dates.todayIntro')}</p>
-              </div>
-              <Link to={withLang('/make', lang)} className="btn btn-gold btn-lg">
-                {t('header.makeMemorial')}
-              </Link>
+            <div className="page-hero-title">
+              <p className="eyebrow dates-page-day">{todayLabel}</p>
+              <h1>{t('nav.datesToday')}</h1>
+              <p className="page-hero-lead">{t('dates.todayIntro')}</p>
             </div>
           </div>
         </header>
@@ -59,7 +55,7 @@ export default function DatesTodayPage() {
             </p>
           )}
 
-          {dates.status === 'loading' && <p className="muted" role="status">…</p>}
+          {dates.status === 'loading' && <Loading />}
 
           {dates.status === 'error' && (
             <div className="notice">

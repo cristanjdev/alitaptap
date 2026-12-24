@@ -8,6 +8,7 @@ import {
   CARD_DEFAULT_PITCH,
   CARD_DEFAULT_YAW,
   CARD_DISTANCE_SCALE,
+  CARD_FLOWERS,
   CARD_LOOK_AT_Y,
   CARD_VIEW_OFFSET_X,
 } from '../lib/share-card-3d.ts';
@@ -54,7 +55,7 @@ export default function ShareCardPreview({
   const onFallbackRef = useRef(onFallback);
   onFallbackRef.current = onFallback;
 
-  // Paint crisp 1200x630 typography overlay (re-paints once webfonts load)
+  // Paint crisp 2x HiDPI typography overlay (re-paints once webfonts load)
   useEffect(() => {
     const overlay = overlayCanvasRef.current;
     if (!overlay) return;
@@ -63,8 +64,11 @@ export default function ShareCardPreview({
       if (!live) return;
       const ctx = overlay.getContext('2d');
       if (!ctx) return;
+      ctx.save();
+      ctx.setTransform(overlay.width / CARD_WIDTH, 0, 0, overlay.height / CARD_HEIGHT, 0, 0);
       ctx.clearRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
       drawShareCardTypography(ctx, { name, line, eyebrow, host }, { scrim: true });
+      ctx.restore();
     };
     paint();
     void fontsReady().then(paint);
@@ -73,7 +77,7 @@ export default function ShareCardPreview({
     };
   }, [name, line, eyebrow, host]);
 
-  // Mount live 3D Rising Capiz Bell-Lantern scene shifted cleanly into the right half
+  // Mount the live 3D capiz lantern scene shifted cleanly into the right half
   useEffect(() => {
     const wrap = wrapRef.current;
     const canvas = glCanvasRef.current;
@@ -88,8 +92,9 @@ export default function ShareCardPreview({
         photoUrl,
         fallbackPortraitUrl,
         lightsCount,
+        sampaguitaCount: CARD_FLOWERS,
         antialias: quality.antialias,
-        dpr: Math.min(quality.dpr, 1.75),
+        dpr: Math.min(quality.dpr, 2),
         highQuality: quality.tier === 'high',
         viewOffsetX: CARD_VIEW_OFFSET_X,
         distanceScale: CARD_DISTANCE_SCALE,
@@ -106,24 +111,24 @@ export default function ShareCardPreview({
     };
     canvas.addEventListener('webglcontextlost', handleContextLost, false);
 
-    let openProgress = reducedMotionRef.current ? 1 : 0;
-    let targetOpen = reducedMotionRef.current ? 1 : 0;
-    let openTimer: number | null = null;
+    let wake = reducedMotionRef.current ? 1 : 0;
+    let targetWake = reducedMotionRef.current ? 1 : 0;
+    let wakeTimer: number | null = null;
     if (!reducedMotionRef.current) {
-      openTimer = window.setTimeout(() => {
-        targetOpen = 1;
+      wakeTimer = window.setTimeout(() => {
+        targetWake = 1;
       }, 260);
     }
 
     replayRef.current = () => {
-      if (openTimer !== null) {
-        window.clearTimeout(openTimer);
-        openTimer = null;
+      if (wakeTimer !== null) {
+        window.clearTimeout(wakeTimer);
+        wakeTimer = null;
       }
-      openProgress = 0;
-      targetOpen = 0;
-      openTimer = window.setTimeout(() => {
-        targetOpen = 1;
+      wake = 0;
+      targetWake = 0;
+      wakeTimer = window.setTimeout(() => {
+        targetWake = 1;
       }, 180);
     };
 
@@ -167,13 +172,13 @@ export default function ShareCardPreview({
       const time = clock.elapsedTime;
       const calm = reducedMotionRef.current;
 
-      const dir = targetOpen - openProgress;
+      const dir = targetWake - wake;
       if (Math.abs(dir) > 0.001) {
-        openProgress += calm ? dir : Math.sign(dir) * Math.min(Math.abs(dir), dt * 0.85);
+        wake += calm ? dir : Math.sign(dir) * Math.min(Math.abs(dir), dt / 3.2);
       }
 
       controller.renderFrame({
-        openProgress,
+        wake,
         time,
         dt,
         orbitYaw: CARD_DEFAULT_YAW,
@@ -187,7 +192,7 @@ export default function ShareCardPreview({
     return () => {
       replayRef.current = null;
       controlsRef.current = null;
-      if (openTimer !== null) window.clearTimeout(openTimer);
+      if (wakeTimer !== null) window.clearTimeout(wakeTimer);
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       intersectionObserver?.disconnect();
@@ -207,7 +212,7 @@ export default function ShareCardPreview({
   return (
     <div ref={wrapRef} className="made-stage-preview" role="img" aria-label={ariaLabel}>
       <canvas ref={glCanvasRef} className="made-stage-gl" />
-      <canvas ref={overlayCanvasRef} className="made-stage-overlay" width={CARD_WIDTH} height={CARD_HEIGHT} />
+      <canvas ref={overlayCanvasRef} className="made-stage-overlay" width={CARD_WIDTH * 2} height={CARD_HEIGHT * 2} />
       {!reducedMotion && (
         <button
           type="button"

@@ -56,6 +56,9 @@ export interface ParkLayout {
 }
 
 export const EYE_HEIGHT = 1.6;
+/** How high a tree's first lantern hangs, just above eye level, and how much higher each next one. */
+export const LANTERN_HEIGHT = 2.05;
+export const LANTERN_HEIGHT_STEP = 0.12;
 export const LANTERN_TREES = 50;
 export const LANTERNS_PER_TREE = GROVE_SIZE / LANTERN_TREES;
 export const BENCH_HALF_LENGTH = 0.9;
@@ -154,7 +157,7 @@ export function buildLayout(place: string): ParkLayout {
         radius = Math.min(ringRadius, coastRadius(theta, shape) - 4);
         spot = { x: radius * Math.cos(theta), z: radius * Math.sin(theta) };
       }
-      ring.push({ ...spot, height: 3.4 + next() * 0.8, canopy: 2.1 + next() * 0.6, lanterns: true, rotation: next() * Math.PI * 2 });
+      ring.push({ ...spot, height: 3.1 + next() * 0.35, canopy: 2.1 + next() * 0.6, lanterns: true, rotation: next() * Math.PI * 2 });
     }
     trees.push(...ring);
   }
@@ -170,7 +173,7 @@ export function buildLayout(place: string): ParkLayout {
     spots.push({
       x: tree.x + 1.3 * Math.cos(angle),
       z: tree.z + 1.3 * Math.sin(angle),
-      y: 2.55 + 0.22 * branch,
+      y: LANTERN_HEIGHT + LANTERN_HEIGHT_STEP * branch,
       tree: treeIndex,
     });
   }
@@ -184,7 +187,7 @@ export function buildLayout(place: string): ParkLayout {
     const fromEast = Math.min(angleOf(theta), 2 * Math.PI - angleOf(theta));
     if (radius > edge - 2.5 || onPath(spot, 1.4) || fromEast < 0.15) continue;
     if (trees.some((t) => Math.hypot(t.x - spot.x, t.z - spot.z) < 4.5)) continue;
-    trees.push({ ...spot, height: 3 + next() * 1.5, canopy: 1.8 + next() * 0.9, lanterns: false, rotation: next() * 6.283 });
+    trees.push({ ...spot, height: 2.8 + next() * 1, canopy: 1.8 + next() * 0.9, lanterns: false, rotation: next() * 6.283 });
   }
 
   const mangroves: Vec2[] = [];

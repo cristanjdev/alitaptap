@@ -17,6 +17,20 @@ import {
   type ParkController,
 } from './controller.ts';
 import {
+  closeupDistance,
+  closeupLens,
+  closeupOffsetY,
+  closeupPose,
+  easeInOut,
+  flightSeconds,
+  flightShot,
+  plainLens,
+  poseInPark,
+  shotOf,
+  type Insets,
+  type Shot,
+} from './lantern-flight.ts';
+import {
   BENCH_SEAT_HEIGHT,
   benchAtPoint,
   benchSeat,
@@ -27,18 +41,25 @@ import {
   type Vec2,
 } from './layout.ts';
 import type { NavGrid } from './navgrid.ts';
+import { LAMP_HEIGHT, treeAlong } from './touch.ts';
 
 /**
  * Simple, responsive third-person camera and walking controls behind the visitor avatar:
  * - Mouse / trackpad: cursor stays visible. Click a lantern to select it, click the ground to
  *   walk there, drag with the left or right mouse button to orbit smoothly 360°, and scroll to zoom.
+ *   What can be tapped (a lantern, the plaza lamp) brightens under the cursor.
+ * - Tapping the lamp makes it flare and calls the fireflies in; tapping a tree makes it rustle.
  * - Keyboard: W A S D or arrow keys move relative to the camera, Shift walks briskly, Space jumps,
  *   and Q / E or Left / Right arrows turn the camera smoothly.
  * - Touch: swipe with one finger to orbit, pinch with two fingers to zoom, tap a lantern to
  *   select it, tap the ground to walk there, or use the thumb stick.
  * - Orbit angles and zoom damp in spherical coordinates so rapid turns stay at a steady radius
  *   around the avatar. Reduced motion moves in short steps and snaps turns.
+ * - Selecting a lantern flies the camera to it (controller.flight), up to the exact view its
+ *   close-up starts from, and back again when it closes.
  */
+
+type Shot3 = [number, number, number];
 
 const BASE_FOV = 62;
 const RUN_FOV_BOOST = 5;
@@ -120,6 +141,7 @@ export function Player({
   const arrival = useRef<{ yaw: number; pitch: number } | null>(null);
   const manualLookCooldown = useRef(0);
   const draggingRef = useRef(false);
+  const lookUnderMouse = useRef<() => void>(() => undefined);
   const stepTimer = useRef(0);
   const notifyTimer = useRef(0);
   const wasMoving = useRef(false);
@@ -135,6 +157,11 @@ export function Player({
   const jumpBuffer = useRef(0);
   const pendingSit = useRef<{ bench: number; seat: 0 | 1; side: -1 | 1 } | null>(null);
   const sitGoal = useRef<{ x: number; z: number; facing: number } | null>(null);
+  // The flight to a lantern: which one, the controls' heights as they settle, and what is left
+  // of the view it was turned from midway.
+  const flown = useRef<{ slug: string | null; insets: Insets | null; seconds: number; shot: Shot | null; left: Shot | null }>({
+    slug: null, insets: null, seconds: 0.7, shot: null, left: null,
+  });
   const tools = useMemo(
     () => ({
       raycaster: new THREE.Raycaster(),
@@ -296,34 +323,75 @@ export function Player({
       else delete element.dataset.dragging;
     };
 
+    /** The lantern or the lamp at a place on the canvas, within a finger's or cursor's reach. */
+    const lightAt = (px: number, py: number, width: number, height: number): { lantern: string | null; lamp: boolean } => {
+      const reach = coarse ? 56 : 44;
+      const zoom = height / 2 / Math.tan((((camera as THREE.PerspectiveCamera).fov / 2) * Math.PI) / 180);
+      let lantern: string | null = null;
+      let lamp = false;
+      let best = 1;
+      const consider = (x: number, y: number, z: number, size: number): boolean => {
+        const away = tools.v.set(x, y, z).distanceTo(camera.position);
+        if (away > 52) return false;
+        tools.v.project(camera);
+        if (tools.v.z < -1 || tools.v.z > 1) return false;
+        const miss = Math.hypot(((tools.v.x + 1) / 2) * width - px, ((1 - tools.v.y) / 2) * height - py);
+        // Up close a lantern is bigger than a fingertip: all of it counts.
+        const share = miss / Math.max(reach, (size * zoom) / away);
+        if (share >= best) return false;
+        best = share;
+        return true;
+      };
+      for (const item of lanterns) {
+        const spot = layout.spots[item.slot];
+        if (spot && consider(spot.x, spot.y, spot.z, 0.38)) lantern = item.slug;
+      }
+      if (consider(0, LAMP_HEIGHT, 0, 0.4)) {
+        lamp = true;
+        lantern = null;
+      }
+      return { lantern, lamp };
+    };
+
+    // Looked up again as the view moves, not only when the mouse does.
+    let mouse: { x: number; y: number } | null = null;
+    lookUnderMouse.current = () => {
+      const { touch, flight } = controller;
+      const rect = element.getBoundingClientRect();
+      const found =
+        mouse && !draggingRef.current && !flight.toLantern && flight.progress <= 0
+          ? lightAt(mouse.x - rect.left, mouse.y - rect.top, rect.width, rect.height)
+          : { lantern: null, lamp: false };
+      touch.lantern = found.lantern;
+      touch.overLamp = found.lamp;
+      if (found.lantern || found.lamp) element.dataset.over = 'light';
+      else delete element.dataset.over;
+    };
+    const leave = () => {
+      mouse = null;
+    };
+
     const pickAt = (clientX: number, clientY: number) => {
       const rect = element.getBoundingClientRect();
       const px = clientX - rect.left;
       const py = clientY - rect.top;
-      const radius = coarse ? 56 : 44;
-      let best: string | null = null;
-      let bestDistance = radius;
-      for (const lantern of lanterns) {
-        const spot = layout.spots[lantern.slot];
-        if (!spot) continue;
-        tools.v.set(spot.x, spot.y, spot.z);
-        if (tools.v.distanceTo(camera.position) > 52) continue;
-        tools.v.project(camera);
-        if (tools.v.z < -1 || tools.v.z > 1) continue;
-        const sx = ((tools.v.x + 1) / 2) * rect.width;
-        const sy = ((1 - tools.v.y) / 2) * rect.height;
-        const d = Math.hypot(sx - px, sy - py);
-        if (d < bestDistance) {
-          best = lantern.slug;
-          bestDistance = d;
-        }
+      const light = lightAt(px, py, rect.width, rect.height);
+      if (light.lantern) {
+        onSelectRef.current(light.lantern);
+        return;
       }
-      if (best) {
-        onSelectRef.current(best);
+      if (light.lamp) {
+        controller.touch.lampAt = performance.now();
         return;
       }
       tools.ndc.set((px / rect.width) * 2 - 1, -(py / rect.height) * 2 + 1);
       tools.raycaster.setFromCamera(tools.ndc, camera);
+      const { origin, direction } = tools.raycaster.ray;
+      const tree = treeAlong(layout, origin, direction);
+      if (tree !== null) {
+        Object.assign(controller.touch, { tree, treeAt: performance.now() });
+        return;
+      }
       if (tools.raycaster.ray.intersectPlane(tools.seatPlane, tools.hit) && tools.hit.distanceTo(camera.position) < 60) {
         const hitBench = benchAtPoint(layout, { x: tools.hit.x, z: tools.hit.z }, 0.22);
         if (hitBench) {
@@ -371,6 +439,7 @@ export function Player({
     };
 
     const move = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse') mouse = { x: event.clientX, y: event.clientY };
       if (active.has(event.pointerId)) {
         active.set(event.pointerId, { x: event.clientX, y: event.clientY });
       }
@@ -498,6 +567,7 @@ export function Player({
 
     element.addEventListener('pointerdown', down);
     element.addEventListener('pointermove', move);
+    element.addEventListener('pointerleave', leave);
     element.addEventListener('pointerup', up);
     element.addEventListener('pointercancel', cancel);
     element.addEventListener('contextmenu', contextMenu);
@@ -508,10 +578,13 @@ export function Player({
     window.addEventListener('keyup', keyup);
     window.addEventListener('blur', clear);
     return () => {
+      lookUnderMouse.current = () => undefined;
+      delete element.dataset.over;
       delete element.dataset.dragging;
       delete element.dataset.keyboardFocus;
       element.removeEventListener('pointerdown', down);
       element.removeEventListener('pointermove', move);
+      element.removeEventListener('pointerleave', leave);
       element.removeEventListener('pointerup', up);
       element.removeEventListener('pointercancel', cancel);
       element.removeEventListener('contextmenu', contextMenu);
@@ -524,7 +597,81 @@ export function Player({
     };
   }, [gl, camera, controller, lanterns, layout, coarse, tools]);
 
+  // What a flight must not go through: every trunk, and the lamp in the middle of the plaza.
+  const posts = useMemo(() => [...layout.trees, layout.plaza], [layout]);
+
+  const fly = (camera: THREE.PerspectiveCamera, walking: { position: Shot3; target: Shot3 }, dt: number) => {
+    const { flight } = controller;
+    const state = flown.current;
+    const slot = flight.slug ? slotOf.get(flight.slug) : undefined;
+    const spot = slot === undefined ? undefined : layout.spots[slot];
+    const tree = spot && layout.trees[spot.tree];
+    if (reducedMotion || !spot || !tree || !flight.view || (!flight.toLantern && flight.progress <= 0)) {
+      // Nothing to fly to, or no flights wanted: the close-up simply fades in.
+      if (flight.progress > 0 || state.shot) camera.updateProjectionMatrix();
+      flight.progress = 0;
+      state.slug = null;
+      state.shot = null;
+      state.left = null;
+      if (flight.toLantern && (reducedMotion || (flight.slug && !spot))) flight.onArrive?.();
+      return;
+    }
+
+    const box = gl.domElement.getBoundingClientRect();
+    const canvas = { left: box.left, top: box.top, width: Math.max(1, box.width), height: Math.max(1, box.height) };
+    let from = shotOf(walking, plainLens(camera.fov, canvas));
+
+    if (flight.jump) {
+      flight.jump = false;
+      flight.progress = 1;
+      state.slug = flight.slug;
+      state.left = null;
+      state.insets = null;
+    } else if (state.slug !== flight.slug) {
+      // Another lantern, chosen on the way back: carry on from this view, which melts into the
+      // walking one.
+      state.left = state.shot && flight.progress > 0 ? (state.shot.map((v, i) => v - from[i]!) as Shot) : null;
+      flight.progress = 0;
+      state.slug = flight.slug;
+      state.insets = null;
+      state.seconds = flightSeconds(Math.hypot(spot.x - walking.position[0], spot.z - walking.position[2]));
+    }
+    if (state.left) {
+      const keep = Math.exp(-5 * dt);
+      state.left = state.left.map((v) => v * keep) as Shot;
+      from = from.map((v, i) => v + state.left![i]!) as Shot;
+      if (state.left.every((v) => Math.abs(v) < 0.001)) state.left = null;
+    }
+
+    const settle = state.insets ? 1 - Math.exp(-11 * dt) : 1;
+    const insets = state.insets ?? flight.insets;
+    state.insets = {
+      top: insets.top + (flight.insets.top - insets.top) * settle,
+      bottom: insets.bottom + (flight.insets.bottom - insets.bottom) * settle,
+    };
+    const { view } = flight;
+    const pose = closeupPose(closeupDistance(view.width, view.height, state.insets));
+    const to = shotOf(
+      poseInPark(pose, spot, Math.atan2(spot.x - tree.x, spot.z - tree.z)),
+      closeupLens(view, canvas, closeupOffsetY(state.insets)),
+    );
+
+    flight.progress = clamp(flight.progress + (flight.toLantern ? dt : -dt) / state.seconds, 0, 1);
+    const shot = flightShot(from, to, easeInOut(flight.progress), tree, posts);
+    state.shot = shot;
+    camera.position.set(shot[0], shot[1], shot[2]);
+    camera.lookAt(shot[3], shot[4], shot[5]);
+    const lens = camera.projectionMatrix.elements;
+    lens[0] = shot[6];
+    lens[5] = shot[7];
+    lens[8] = shot[8];
+    lens[9] = shot[9];
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    if (flight.toLantern && flight.progress >= 1) flight.onArrive?.();
+  };
+
   useFrame((_, rawDelta) => {
+    lookUnderMouse.current();
     const dt = Math.min(rawDelta, 0.05);
     const player = controller.player;
     const pressed = keys.current;
@@ -748,6 +895,7 @@ export function Player({
     );
     camera.position.set(...desired.position);
     camera.lookAt(...desired.target);
+    if (camera instanceof THREE.PerspectiveCamera) fly(camera, desired, dt);
 
     notifyTimer.current -= dt;
     if ((player.walking && notifyTimer.current <= 0) || (!player.walking && wasMoving.current)) {

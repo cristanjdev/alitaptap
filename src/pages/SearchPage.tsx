@@ -7,6 +7,7 @@ import { api, errorKey } from '../api.ts';
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { Loading } from '../components/Loading.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { useT } from '../i18n.ts';
 import { useAsync, useTitle } from '../lib/hooks.ts';
@@ -58,7 +59,7 @@ export default function SearchPage() {
 
         <div className="page-wide search-body">
           {q.length < 2 ? null : results.status === 'loading' ? (
-            <p className="muted" role="status">…</p>
+            <Loading />
           ) : results.status === 'error' ? (
             <div className="notice">
               <h1>{t('errors.loadFailed')}</h1>

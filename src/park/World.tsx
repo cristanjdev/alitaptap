@@ -2,7 +2,9 @@ import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { hashString, seededRandom } from '../../shared/random.ts';
+import type { Lantern } from '../../shared/types.ts';
 import type { ParkController } from './controller.ts';
+import { STRING_TOP } from './lantern-flight.ts';
 import {
   BENCH_SEAT_OFFSETS,
   distanceToSegment,
@@ -11,7 +13,10 @@ import {
   type ParkLayout,
   type Vec2,
 } from './layout.ts';
-import { barkTexture, foliageTexture, glowTexture, grassTexture, sandTexture, stoneTexture } from './textures.ts';
+import { glowTexture, grassTexture, sandTexture, stoneTexture } from './textures.ts';
+import { CROWN, lanternBough, TREE_HEIGHT, treeCrown, treeSprouts, treeWood } from './tree-shape.ts';
+import { barkTextures, leafMaterial, liveTree, shadeTexture, type TreeLife } from './tree-textures.ts';
+import { fading, LAMP_HEIGHT, LAMP_SECONDS, RUSTLE_SECONDS } from './touch.ts';
 
 /**
  * The park at takipsilim: a teal sky warming to orange in the west, a gently rippling dusk sea,
@@ -21,20 +26,21 @@ import { barkTexture, foliageTexture, glowTexture, grassTexture, sandTexture, st
  */
 
 const C = {
-  skyTop: '#0F3345',
-  skyMid: '#2A5866',
-  horizon: '#C98A5A',
-  sunGlow: '#EFB26E',
-  seaDeep: '#163E4B',
-  seaShallow: '#29606D',
+  skyTop: '#0A2433',
+  skyMid: '#1E4454',
+  horizon: '#A96E4C',
+  sunGlow: '#D8965A',
+  seaDeep: '#102F3B',
+  seaShallow: '#1F4C59',
   sand: '#D4BC96',
   plazaLine: '#9E8560',
   plazaInner: '#DECBA4',
-  bark: '#9E7659',
-  canopies: ['#336247', '#3F7353', '#28503B', '#49805C', '#2E5A43'],
+  bark: '#B5854F',
+  /** Slight differences between trees; the leaves carry their own greens. */
+  canopies: ['#FFFFFF', '#E4F2D8', '#FFF6CF', '#D2EBD2', '#F2FFE0'],
   wood: '#6B4A30',
   plank: '#BFA57C',
-  mangrove: '#1F4133',
+  mangrove: '#7FA894',
   root: '#473021',
   sun: '#F7CF8A',
 };
@@ -330,196 +336,6 @@ function buildTaperedTube(
   return geo;
 }
 
-/**
- * Sculpted tropical acacia / balete remembrance tree skeleton built at true 3.8m reference scale
- * so roots, spreading primary boughs, and forked twigs keep perfectly round, organic cross-sections
- * without vertical stretching when instanced across the grove.
- */
-const TREE_REF_HEIGHT = 3.8;
-
-function buildAcaciaSkeletonGeometry(): THREE.BufferGeometry {
-  const H = TREE_REF_HEIGHT;
-  const parts: THREE.BufferGeometry[] = [];
-
-  // Main gently curved organic trunk (y = -0.06 .. 3.65m)
-  parts.push(
-    buildTaperedTube(
-      [
-        new THREE.Vector3(0, -0.06, 0),
-        new THREE.Vector3(0.035, H * 0.24, 0.02),
-        new THREE.Vector3(-0.025, H * 0.56, -0.015),
-        new THREE.Vector3(0.015, H * 0.84, 0.01),
-        new THREE.Vector3(0, H * 0.96, 0),
-      ],
-      0.34,
-      0.185,
-      10,
-      9,
-      0.13,
-    ),
-  );
-
-  // 6 flaring buttress roots gripping organically into the meadow soil (round cross-sections!)
-  const rootConfigs = [
-    { ang: 0.15, reach: 0.78, startY: 0.88, r: 0.135 },
-    { ang: 1.2, reach: 0.72, startY: 0.82, r: 0.125 },
-    { ang: 2.25, reach: 0.8, startY: 0.92, r: 0.14 },
-    { ang: 3.3, reach: 0.7, startY: 0.78, r: 0.122 },
-    { ang: 4.35, reach: 0.82, startY: 0.9, r: 0.138 },
-    { ang: 5.4, reach: 0.74, startY: 0.82, r: 0.126 },
-  ];
-  for (const rc of rootConfigs) {
-    const cx = Math.cos(rc.ang);
-    const sz = Math.sin(rc.ang);
-    const px = -sz;
-    const pz = cx;
-    const midR = new THREE.Vector3(cx * rc.reach * 0.5 + px * 0.06, rc.startY * 0.36, sz * rc.reach * 0.5 + pz * 0.06);
-    parts.push(
-      buildTaperedTube(
-        [
-          new THREE.Vector3(cx * 0.15, rc.startY, sz * 0.15),
-          midR,
-          new THREE.Vector3(cx * rc.reach * 0.84 - px * 0.04, 0.07, sz * rc.reach * 0.84 - pz * 0.04),
-          new THREE.Vector3(cx * rc.reach, -0.05, sz * rc.reach),
-        ],
-        rc.r,
-        0.028,
-        7,
-        6,
-      ),
-    );
-    // Short surface root toe forking off every other buttress
-    const toeAng = rc.ang + 0.35;
-    parts.push(
-      buildTaperedTube(
-        [
-          midR.clone(),
-          new THREE.Vector3(Math.cos(toeAng) * rc.reach * 0.82, 0.08, Math.sin(toeAng) * rc.reach * 0.82),
-          new THREE.Vector3(Math.cos(toeAng) * (rc.reach + 0.18), -0.04, Math.sin(toeAng) * (rc.reach + 0.18)),
-        ],
-        rc.r * 0.45,
-        0.018,
-        5,
-        5,
-      ),
-    );
-  }
-
-  // 5 spreading primary boughs splitting into graceful forked secondary limbs
-  const boughConfigs = [
-    { ang: 0.2, startY: H * 0.76, reach: 1.32, endY: H * 1.07, r: 0.135 },
-    { ang: 1.48, startY: H * 0.8, reach: 1.4, endY: H * 1.1, r: 0.14 },
-    { ang: 2.72, startY: H * 0.74, reach: 1.24, endY: H * 1.05, r: 0.13 },
-    { ang: 3.98, startY: H * 0.81, reach: 1.36, endY: H * 1.12, r: 0.138 },
-    { ang: 5.22, startY: H * 0.77, reach: 1.28, endY: H * 1.08, r: 0.132 },
-  ];
-  for (const bc of boughConfigs) {
-    const cx = Math.cos(bc.ang);
-    const sz = Math.sin(bc.ang);
-    const px = -sz;
-    const pz = cx;
-    const mid = new THREE.Vector3(cx * bc.reach * 0.56 + px * 0.08, (bc.startY + bc.endY) * 0.52, sz * bc.reach * 0.56 + pz * 0.08);
-    const tip = new THREE.Vector3(cx * bc.reach, bc.endY, sz * bc.reach);
-    parts.push(
-      buildTaperedTube(
-        [
-          new THREE.Vector3(cx * 0.1, bc.startY, sz * 0.1),
-          mid,
-          tip,
-        ],
-        bc.r,
-        0.045,
-        7,
-        6,
-      ),
-    );
-    // Two visible secondary forks per primary bough reaching into the umbrella canopy
-    for (const side of [-1, 1] as const) {
-      const fAng = bc.ang + side * 0.42;
-      const fx = Math.cos(fAng);
-      const fz = Math.sin(fAng);
-      const fReach = bc.reach * (side === 1 ? 1.42 : 1.28);
-      parts.push(
-        buildTaperedTube(
-          [
-            mid.clone().lerp(tip, 0.5),
-            new THREE.Vector3(fx * fReach * 0.82 + px * side * 0.06, bc.endY + 0.18, fz * fReach * 0.82 + pz * side * 0.06),
-            new THREE.Vector3(fx * fReach, bc.endY + 0.36, fz * fReach),
-          ],
-          0.054,
-          0.018,
-          5,
-          5,
-        ),
-      );
-    }
-  }
-
-  // Two slender gnarled upper-mid shoots for natural tropical acacia silhouette
-  parts.push(
-    buildTaperedTube(
-      [
-        new THREE.Vector3(0.16, H * 0.62, 0.05),
-        new THREE.Vector3(0.46, H * 0.69, 0.14),
-        new THREE.Vector3(0.72, H * 0.74, 0.2),
-      ],
-      0.042,
-      0.012,
-      5,
-      5,
-    ),
-    buildTaperedTube(
-      [
-        new THREE.Vector3(-0.16, H * 0.66, -0.06),
-        new THREE.Vector3(-0.44, H * 0.72, -0.15),
-        new THREE.Vector3(-0.68, H * 0.78, -0.22),
-      ],
-      0.04,
-      0.012,
-      5,
-      5,
-    ),
-  );
-
-  return mergeGeometries(parts);
-}
-
-/** Unit-length gracefully arched tapered wooden bough holding a hanging capiz lantern. */
-function buildArchedBranchGeometry(): THREE.BufferGeometry {
-  return buildTaperedTube(
-    [
-      new THREE.Vector3(0, -0.14, 0),
-      new THREE.Vector3(0.35, 0.04, 0.04),
-      new THREE.Vector3(0.75, 0.06, -0.02),
-      new THREE.Vector3(1.06, -0.02, 0),
-    ],
-    0.095,
-    0.026,
-    7,
-    6,
-  );
-}
-
-/** Organic smooth-shaded leaf cloud geometry (indexed SphereGeometry for silky-smooth botanical normals). */
-function buildFoliageTuftGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1, 18, 12);
-  const pos = geo.getAttribute('position');
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const bump =
-      1 +
-      Math.sin(x * 3.1 + y * 2.4) * 0.075 +
-      Math.cos(z * 3.4 - y * 2.7) * 0.07 +
-      Math.sin((x + z) * 4.2) * 0.04;
-    const yShape = y < 0 ? y * 0.78 : y;
-    pos.setXYZ(i, x * bump, yShape * bump, z * bump);
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
-
 /** Tiny dangling sampaguita blossom garland (4 white beads) hanging off lantern branches. */
 function buildSampaguitaGarlandGeometry(): THREE.BufferGeometry {
   const beads: THREE.BufferGeometry[] = [];
@@ -632,6 +448,13 @@ function instanced(
 
 interface BuiltWorld {
   group: THREE.Group;
+  /** The wood, then the crowns. */
+  trees: { near: THREE.InstancedMesh; far: THREE.InstancedMesh; places: THREE.Matrix4[] }[];
+  /** How much lantern light each tree has, 0 to 1; and the boughs, one for each lantern spot. */
+  lit: Float32Array;
+  boughs: THREE.InstancedMesh;
+  lamp: { body: THREE.MeshBasicMaterial; glow: THREE.Sprite; pool: THREE.MeshBasicMaterial; light: THREE.PointLight; level: number };
+  treeLife: TreeLife;
   seaUniforms: { uTime: { value: number } };
   foliageUniforms: {
     uTime: { value: number };
@@ -656,6 +479,40 @@ interface BuiltWorld {
   };
 }
 
+/** The plaza lamp at its ordinary strength: its light, and its pool on the stones. */
+const LAMP_LIGHT = 13;
+const LAMP_POOL = 0.28;
+const LAMP_COLOR = new THREE.Color('#FFE9B8');
+
+/** Trees closer to the camera than this, in metres, are the detailed ones. */
+const NEAR_TREES = 12;
+
+const shades = C.canopies.map((hex) => new THREE.Color(hex));
+const plain = new THREE.Color('#FFFFFF');
+
+/** An extra number for each copy of a shape: how lit by lanterns it is. */
+const litAttribute = (mesh: THREE.InstancedMesh, count: number) =>
+  mesh.geometry.setAttribute('aLit', new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, count)), 1));
+
+function sortTrees({ trees, lit }: BuiltWorld, x: number, z: number): void {
+  trees.forEach(({ near, far, places }, part) => {
+    near.count = 0;
+    far.count = 0;
+    places.forEach((place, i) => {
+      const mesh = Math.hypot(place.elements[12]! - x, place.elements[14]! - z) < NEAR_TREES ? near : far;
+      mesh.setMatrixAt(mesh.count, place);
+      mesh.setColorAt(mesh.count, part === 1 ? shades[i % shades.length]! : plain);
+      mesh.geometry.getAttribute('aLit').setX(mesh.count, lit[i]!);
+      mesh.count++;
+    });
+    for (const mesh of [near, far]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.geometry.getAttribute('aLit').needsUpdate = true;
+    }
+  });
+}
+
 function buildWorld(layout: ParkLayout): BuiltWorld {
   const group = new THREE.Group();
   const next = seededRandom(hashString(`world-detail:${layout.trees.length}:${layout.coast[0]?.x.toFixed(2) ?? 0}`));
@@ -664,8 +521,6 @@ function buildWorld(layout: ParkLayout): BuiltWorld {
   const basic = (color: string, extra: THREE.MeshBasicMaterialParameters = {}) => new THREE.MeshBasicMaterial({ color, ...extra });
 
   // Procedural textures
-  const barkTex = barkTexture();
-  const leafTex = foliageTexture();
   const grassTex = grassTexture();
   const stoneTex = stoneTexture();
   const sandTex = sandTexture();
@@ -673,20 +528,31 @@ function buildWorld(layout: ParkLayout): BuiltWorld {
   // Shared PBR materials for realistic trees & textured ground
   const matBark = new THREE.MeshStandardMaterial({
     color: C.bark,
-    map: barkTex,
-    bumpMap: barkTex,
-    bumpScale: 0.065,
-    roughness: 0.88,
-    metalness: 0.02,
+    ...barkTextures(),
+    roughness: 0.92,
   });
-  const matCanopy = new THREE.MeshStandardMaterial({
-    color: '#FFFFFF',
-    map: leafTex,
-    bumpMap: leafTex,
-    bumpScale: 0.045,
-    roughness: 0.82,
-    metalness: 0.02,
-  });
+  // Shared by everything that moves with the breeze or lights up around the visitor.
+  const sharedTime = { value: 0 };
+  const sharedPlayerPos = { value: new THREE.Vector3(0, 0, 10.5) };
+  const sharedReduced = { value: 0 };
+  const treeLife: TreeLife = {
+    uTime: sharedTime,
+    uPlayerPos: sharedPlayerPos,
+    uRustle: { value: new THREE.Vector3() },
+    uReducedMotion: sharedReduced,
+  };
+  // The trees' own shading is in their colours; the posts and mangrove roots have none.
+  const matTree = liveTree(
+    new THREE.MeshLambertMaterial({
+      color: C.bark,
+      map: matBark.map,
+      normalMap: matBark.normalMap,
+      vertexColors: true,
+    }),
+    treeLife,
+    false,
+  );
+  const matLeaves = leafMaterial(treeLife);
   const matGrassGround = new THREE.MeshStandardMaterial({
     color: '#A7BFA3',
     map: grassTex,
@@ -889,117 +755,99 @@ function buildWorld(layout: ParkLayout): BuiltWorld {
   const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.095, 3.4, 10), matBark);
   post.position.set(0, 1.7, 0);
   group.add(post);
-  const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.55, 0.45), basic('#FFE9B8', { fog: false }));
-  lamp.position.set(0, 3.55, 0);
+  const lampBody = basic('#FFE9B8', { fog: false });
+  const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.55, 0.45), lampBody);
+  lamp.position.set(0, LAMP_HEIGHT, 0);
   group.add(lamp);
   const lampGlow = new THREE.Sprite(
     new THREE.SpriteMaterial({ map: glowTexture(), color: '#FFE08A', blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
   );
   lampGlow.scale.set(4.4, 4.4, 1);
-  lampGlow.position.set(0, 3.55, 0);
+  lampGlow.position.set(0, LAMP_HEIGHT, 0);
   group.add(lampGlow);
+  // It lights the plaza and the trees around it.
+  const lampLight = new THREE.PointLight('#FFC479', LAMP_LIGHT, 17, 1.7);
+  lampLight.position.set(0, LAMP_HEIGHT - 0.35, 0);
+  group.add(lampLight);
   // Subtle warm lantern light pool cast onto the flagstone plaza center
-  const plazaGlowPool = new THREE.Mesh(
-    flat(new THREE.CircleGeometry(4.6, 36), 0.042),
-    new THREE.MeshBasicMaterial({
-      map: glowTexture(),
-      color: '#FFD786',
-      transparent: true,
-      opacity: 0.28,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
+  const lampPool = new THREE.MeshBasicMaterial({
+    map: glowTexture(),
+    color: '#FFD786',
+    transparent: true,
+    opacity: LAMP_POOL,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  group.add(new THREE.Mesh(flat(new THREE.CircleGeometry(4.6, 36), 0.042), lampPool));
+
+  // The trees: detailed near the visitor and simple further off (sorted in sortTrees).
+  const dummy = new THREE.Object3D();
+  const matrix = (position: [number, number, number], turn: number, scale: [number, number, number]) => {
+    dummy.position.set(...position);
+    dummy.rotation.set(0, turn, 0);
+    dummy.scale.set(...scale);
+    dummy.updateMatrix();
+    return dummy.matrix.clone();
+  };
+  const woods = layout.trees.map((t, i) => {
+    const wide = 0.94 + ((i * 17) % 7) * 0.025;
+    return matrix([t.x, 0, t.z], t.rotation, [wide, t.height / TREE_HEIGHT, wide]);
+  });
+  const crowns = layout.trees.map((t) => {
+    const wide = (t.canopy * 0.74) / CROWN.radius;
+    return matrix([t.x, t.height + 0.08, t.z], t.rotation, [wide, 0.5 + wide * 0.5, wide]);
+  });
+  const detailed = (shape: (detail: 'near' | 'far') => THREE.BufferGeometry, material: THREE.Material, places: THREE.Matrix4[]) => {
+    const near = new THREE.InstancedMesh(shape('near'), material, places.length);
+    const far = new THREE.InstancedMesh(shape('far'), material, places.length);
+    for (const mesh of [near, far]) {
+      mesh.frustumCulled = false;
+      mesh.count = 0;
+      litAttribute(mesh, places.length);
+      group.add(mesh);
+    }
+    return { near, far, places };
+  };
+  const trees = [detailed(treeWood, matTree, woods), detailed(treeCrown, matLeaves, crowns)];
+  group.add(instanced(treeSprouts(), matLeaves, layout.trees.map((t) => ({ position: [t.x, 0, t.z], rotation: [0, t.rotation, 0] }))));
+  group.add(
+    instanced(
+      flat(new THREE.PlaneGeometry(3.4, 3.4), 0.03),
+      new THREE.MeshBasicMaterial({ map: shadeTexture(), transparent: true, depthWrite: false }),
+      layout.trees.map((t) => ({ position: [t.x, 0, t.z] })),
+    ),
+  );
+
+  // A bough out to each lantern, passing over it where its string is tied, and hanging sampaguita garlands.
+  const sampaguitaTransforms: { position: [number, number, number]; rotation: [number, number, number]; scale: [number, number, number] }[] = [];
+  const boughs = instanced(
+    lanternBough(),
+    matTree,
+    layout.spots.map((spot, idx) => {
+      const tree = layout.trees[spot.tree]!;
+      const dx = spot.x - tree.x;
+      const dz = spot.z - tree.z;
+      const length = Math.hypot(dx, dz);
+      const yaw = -Math.atan2(dz, dx);
+      // Add delicate hanging sampaguita strands on outer lantern branches (every first spot per tree)
+      if (idx < 50) {
+        const sx = tree.x + dx * 0.72;
+        const sz = tree.z + dz * 0.72;
+        sampaguitaTransforms.push({
+          position: [sx, spot.y + STRING_TOP - 0.05, sz],
+          rotation: [0, idx * 0.9, 0],
+          scale: [1, 1, 1],
+        });
+      }
+      return {
+        position: [tree.x, spot.y + STRING_TOP - 1, tree.z] as [number, number, number],
+        rotation: [0, yaw, 0] as [number, number, number],
+        scale: [length, 1, 1] as [number, number, number],
+      };
     }),
   );
-  group.add(plazaGlowPool);
-
-  // Realistic Acacia / Balete Trees: flared roots, organic bark trunks, spreading forked boughs,
-  // arched lantern branches, hanging sampaguita strands, and lush multi-layered smooth canopies.
-  const skeletonGeo = buildAcaciaSkeletonGeometry();
-  group.add(
-    instanced(
-      skeletonGeo,
-      matBark,
-      layout.trees.map((t, i) => {
-        const sy = t.height / TREE_REF_HEIGHT;
-        const sxz = (0.9 + ((i * 17) % 7) * 0.03) * (0.85 + 0.15 * sy);
-        return {
-          position: [t.x, 0, t.z],
-          rotation: [0, t.rotation, 0],
-          scale: [sxz, sy, sxz],
-        };
-      }),
-    ),
-  );
-
-  // Multi-layered lush tropical canopy clusters perched on the spreading boughs (high above hanging lanterns)
-  const canopyTuftGeo = buildFoliageTuftGeometry();
-  const canopyTransforms: {
-    position: [number, number, number];
-    rotation: [number, number, number];
-    scale: [number, number, number];
-    color: string;
-  }[] = [];
-  layout.trees.forEach((t, i) => {
-    const baseColor = C.canopies[i % C.canopies.length]!;
-    const crownY = t.height * 1.08;
-    // Central high dome
-    canopyTransforms.push({
-      position: [t.x, crownY + t.canopy * 0.24, t.z],
-      rotation: [0, t.rotation, 0],
-      scale: [t.canopy * 0.86, t.canopy * 0.44, t.canopy * 0.86],
-      color: baseColor,
-    });
-    // 5 outer umbrella clusters perched along the 5 primary boughs so gnarled limbs remain visible below
-    const boughAngles = [0.2, 1.48, 2.72, 3.98, 5.22];
-    boughAngles.forEach((ba, bi) => {
-      const worldAng = ba - t.rotation;
-      const spread = t.canopy * (0.58 + ((i + bi) % 3) * 0.08);
-      const tuftR = t.canopy * (0.48 + ((i * 3 + bi) % 3) * 0.07);
-      canopyTransforms.push({
-        position: [
-          t.x + Math.cos(worldAng) * spread,
-          crownY + ((bi % 2) * 0.18 + 0.04) * t.canopy,
-          t.z + Math.sin(worldAng) * spread,
-        ],
-        rotation: [0, t.rotation + bi * 1.1, 0],
-        scale: [tuftR * 1.14, tuftR * 0.56, tuftR * 1.05],
-        color: C.canopies[(i + bi + 1) % C.canopies.length]!,
-      });
-    });
-  });
-  group.add(instanced(canopyTuftGeo, matCanopy, canopyTransforms));
-
-  // Organic arched wooden branches reaching out to each lantern spot + delicate hanging sampaguita garlands
-  const archedBranchGeo = buildArchedBranchGeometry();
-  const sampaguitaTransforms: { position: [number, number, number]; rotation: [number, number, number]; scale: [number, number, number] }[] = [];
-  group.add(
-    instanced(
-      archedBranchGeo,
-      matBark,
-      layout.spots.map((spot, idx) => {
-        const tree = layout.trees[spot.tree]!;
-        const dx = spot.x - tree.x;
-        const dz = spot.z - tree.z;
-        const length = Math.hypot(dx, dz);
-        const yaw = -Math.atan2(dz, dx);
-        // Add delicate hanging sampaguita strands on outer lantern branches (every first spot per tree)
-        if (idx < 50) {
-          const sx = tree.x + dx * 0.72 + Math.sin(yaw) * 0.16;
-          const sz = tree.z + dz * 0.72 + Math.cos(yaw) * 0.16;
-          sampaguitaTransforms.push({
-            position: [sx, spot.y + 0.84, sz],
-            rotation: [0, idx * 0.9, 0],
-            scale: [1, 1, 1],
-          });
-        }
-        return {
-          position: [tree.x, spot.y + 0.78, tree.z] as [number, number, number],
-          rotation: [0, yaw, 0] as [number, number, number],
-          scale: [length + 0.08, 1, 1] as [number, number, number],
-        };
-      }),
-    ),
-  );
+  litAttribute(boughs, layout.spots.length);
+  group.add(boughs);
   if (sampaguitaTransforms.length > 0) {
     group.add(
       instanced(
@@ -1011,11 +859,8 @@ function buildWorld(layout: ParkLayout): BuiltWorld {
   }
 
   // Interactive 3D Meadow Grass Clumps & Wildflowers / Sampaguita Sprigs
-  const sharedTime = { value: 0 };
-  const sharedPlayerPos = { value: new THREE.Vector3(0, 0, 10.5) };
   const sharedPlayerVel = { value: new THREE.Vector2(0, 0) };
   const sharedRipple = { value: new THREE.Vector4(0, 0, 0, 0) };
-  const sharedReduced = { value: 0 };
   const fogColor = new THREE.Color(C.skyMid);
 
   const grassMat = new THREE.ShaderMaterial({
@@ -1029,8 +874,8 @@ function buildWorld(layout: ParkLayout): BuiltWorld {
       uRipple: sharedRipple,
       uReducedMotion: sharedReduced,
       uBendStrength: { value: 1.0 },
-      uRootTint: { value: new THREE.Color('#24432F') },
-      uTipTint: { value: new THREE.Color('#669564') },
+      uRootTint: { value: new THREE.Color('#1B3425') },
+      uTipTint: { value: new THREE.Color('#4F7A51') },
       uFogColor: { value: fogColor },
       uEmissiveTip: { value: 0.0 },
     },
@@ -1187,12 +1032,13 @@ function buildWorld(layout: ParkLayout): BuiltWorld {
   // Mangroves: smooth lush crowns on curved arched stilt roots in the shallows.
   group.add(
     instanced(
-      canopyTuftGeo,
-      new THREE.MeshStandardMaterial({ color: C.mangrove, map: leafTex, bumpMap: leafTex, bumpScale: 0.04, roughness: 0.86 }),
+      treeCrown('far'),
+      matLeaves,
       layout.mangroves.map((m, i) => ({
         position: [m.x, 1.7 + (i % 3) * 0.2, m.z],
         rotation: [0, i, 0],
-        scale: [1.9 + (i % 4) * 0.25, 0.92, 1.9 + (i % 3) * 0.3],
+        scale: [1.1 + (i % 4) * 0.14, 0.72, 1.1 + (i % 3) * 0.17],
+        color: C.mangrove,
       })),
     ),
   );
@@ -1218,6 +1064,11 @@ function buildWorld(layout: ParkLayout): BuiltWorld {
 
   return {
     group,
+    trees,
+    lit: new Float32Array(layout.trees.length),
+    boughs,
+    lamp: { body: lampBody, glow: lampGlow, pool: lampPool, light: lampLight, level: 1 },
+    treeLife,
     seaUniforms,
     foliageUniforms: [
       {
@@ -1255,10 +1106,12 @@ function dispose(object: THREE.Object3D): void {
 
 export function World({
   layout,
+  lanterns = [],
   controller,
   reducedMotion = false,
 }: {
   layout: ParkLayout;
+  lanterns?: readonly Lantern[];
   controller?: ParkController;
   reducedMotion?: boolean;
 }) {
@@ -1266,15 +1119,38 @@ export function World({
   const prevPos = useRef({ x: layout.spawn.x, z: layout.spawn.z, ready: false });
   const wasAirborne = useRef(false);
   const rippleState = useRef({ active: false, x: 0, z: 0, age: 0 });
+  const treesSortedAt = useRef({ built: null as BuiltWorld | null, x: 0, z: 0 });
   const petalTimer = useRef(0);
   const petalCursor = useRef(0);
+  const rustledAt = useRef(-Infinity);
 
   useEffect(() => () => dispose(built.group), [built]);
 
-  useFrame(({ clock }, rawDelta) => {
+  // The trees glow from below where lanterns hang, and stay dark where none do yet.
+  useEffect(() => {
+    const hung = new Set(lanterns.map((lantern) => lantern.slot));
+    built.lit.fill(0);
+    const boughs = built.boughs.geometry.getAttribute('aLit');
+    layout.spots.forEach((spot, slot) => {
+      const lit = hung.has(slot);
+      boughs.setX(slot, lit ? 1 : 0);
+      if (lit) built.lit[spot.tree] = Math.min(1, (built.lit[spot.tree] || 0.35) + 0.25);
+    });
+    boughs.needsUpdate = true;
+    treesSortedAt.current.built = null;
+  }, [built, layout, lanterns]);
+
+  useFrame(({ clock, camera }, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const t = clock.elapsedTime;
     built.seaUniforms.uTime.value = reducedMotion ? 0 : t;
+
+    const sorted = treesSortedAt.current;
+    const { x, z } = camera.position;
+    if (sorted.built !== built || Math.hypot(x - sorted.x, z - sorted.z) > 1) {
+      treesSortedAt.current = { built, x, z };
+      sortTrees(built, x, z);
+    }
 
     const u = built.foliageUniforms[0]!;
     u.uTime.value = t;
@@ -1309,11 +1185,45 @@ export function World({
       slot.spin = (petalCursor.current % 2 === 0 ? 1 : -1) * 4.5;
     };
 
+    // A tapped tree rustles and lets a few petals go.
+    const { touch } = controller;
+    const tapped = touch.tree === null ? undefined : layout.trees[touch.tree];
+    if (tapped && touch.treeAt !== rustledAt.current) {
+      rustledAt.current = touch.treeAt;
+      if (!reducedMotion) {
+        for (let i = 0; i < 9; i++) {
+          spawnPetal(tapped.x, tapped.z, 0.3, i * 0.7);
+          const petal = built.petals[(petalCursor.current - 1) % built.petals.length]!;
+          const out = tapped.canopy * (0.3 + (i % 4) * 0.12);
+          petal.mesh.position.x += Math.cos(i * 2.4) * out;
+          petal.mesh.position.z += Math.sin(i * 2.4) * out;
+          petal.mesh.position.y = tapped.height - 0.25 + (i % 3) * 0.12;
+          petal.vy = -1.7 - (i % 3) * 0.2;
+          petal.life = 2 + (i % 4) * 0.25;
+        }
+      }
+    }
+    if (tapped) built.treeLife.uRustle.value.set(tapped.x, tapped.z, fading(touch.treeAt, RUSTLE_SECONDS));
+
+    // The plaza lamp grows brighter as the visitor comes near, and flares when tapped.
+    const { lamp } = built;
+    const near = 1 - THREE.MathUtils.smoothstep(Math.hypot(p.x, p.z), 2, 10);
+    const wanted = 0.8 + near * 0.35 + (touch.overLamp ? 0.25 : 0) + fading(touch.lampAt, LAMP_SECONDS) * 1.1;
+    // Quick to brighten and slow to fade, so a mouse going in and out doesn't make it flicker.
+    lamp.level += (wanted - lamp.level) * (1 - Math.exp(-(wanted > lamp.level ? 6 : 2) * dt));
+    lamp.light.intensity = LAMP_LIGHT * lamp.level;
+    lamp.pool.opacity = Math.min(0.62, LAMP_POOL * lamp.level);
+    lamp.glow.scale.setScalar(3.1 + 1.1 * lamp.level);
+    lamp.body.color.copy(LAMP_COLOR).multiplyScalar(Math.min(1.1, 0.72 + 0.26 * lamp.level));
+
     const airborne = !p.seated && p.y > 0.05;
     if (!reducedMotion && wasAirborne.current && !airborne && !p.seated) {
       // Jump landing: trigger an expanding breeze shockwave through grass + petal burst + glow ring
       rippleState.current = { active: true, x: p.x, z: p.z, age: 0 };
       for (let i = 0; i < 6; i++) spawnPetal(p.x, p.z, 1.05, i * 1.05);
+      // The tree they land beside feels it too.
+      const beside = layout.trees.findIndex((tree) => Math.hypot(tree.x - p.x, tree.z - p.z) < 2.4);
+      if (beside >= 0) Object.assign(touch, { tree: beside, treeAt: performance.now() });
     }
     wasAirborne.current = airborne;
 
@@ -1367,10 +1277,10 @@ export function World({
 
   return (
     <>
-      <hemisphereLight args={['#74A8B8', '#473D32', 1.38]} />
-      <directionalLight args={['#FFCA8E', 1.52]} position={[-80, 32, -12]} />
-      <directionalLight args={['#78BFD4', 0.52]} position={[55, 28, 45]} />
-      <ambientLight args={['#F3EDE2', 0.24]} />
+      <hemisphereLight args={['#5F93A6', '#3A342C', 1.0]} />
+      <directionalLight args={['#FFB97A', 1.0]} position={[-80, 32, -12]} />
+      <directionalLight args={['#78BFD4', 0.5]} position={[55, 28, 45]} />
+      <ambientLight args={['#F3EDE2', 0.14]} />
       <primitive object={built.group} />
     </>
   );

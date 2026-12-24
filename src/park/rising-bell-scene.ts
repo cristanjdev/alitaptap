@@ -1,13 +1,23 @@
 import * as THREE from 'three';
+import { CLOSEUP_FOV, CLOSEUP_YAW, closeupDistance, closeupOffsetY, closeupPose, LANTERN_SCALE, STRING_TOP } from './lantern-flight.ts';
+import { LEDGE_RADIUS, LEDGE_Y, PHOTO_RADIUS, PHOTO_Y, PHOTO_Z, SHADE_HEIGHT, SHADE_RADIUS, SHADE_Y, shadeWithWindows, windowBevel, windowRing } from './lantern-shape.ts';
+import { drawBack, plainBack, type LanternBack } from './lantern-words.ts';
+import { LANTERN_HEIGHT, LANTERN_HEIGHT_STEP } from './layout.ts';
+import { CROWN, lanternBough, TREE_HEIGHT, treeCrown, treeSprouts, treeWood } from './tree-shape.ts';
+import { barkTextures, leafMaterial } from './tree-textures.ts';
 
 export interface RisingBellSceneOptions {
   canvas: HTMLCanvasElement;
   name: string;
   subtitle: string;
+  /** What is written on the back of the lantern. */
+  back?: LanternBack;
   photoUrl?: string | null;
   photoSource?: CanvasImageSource | null;
   fallbackPortraitUrl: string;
   lightsCount: number;
+  /** Sampaguita resting on the ledge, one for each that was left. */
+  sampaguitaCount?: number;
   antialias: boolean;
   dpr: number;
   highQuality: boolean;
@@ -17,19 +27,21 @@ export interface RisingBellSceneOptions {
   viewOffsetX?: number;
   /** Multiplier on camera distance (>1 zooms slightly out to frame the entire lantern). */
   distanceScale?: number;
-  /** Vertical look target override (default 0.02). */
+  /** Vertical look target override. */
   lookAtY?: number;
-  /** Scale multiplier for the park tree (e.g. 1.45 in full-screen clicked park view). */
-  treeScale?: number;
   /** Adds subtle dusk island lawn, sea horizon, and distant park trees (for clicked park view). */
   showParkGround?: boolean;
+  /** Before its light wakes, hang without swaying, as the park's lantern it fades from and into. */
+  hangStill?: boolean;
   /** Optional top/bottom UI overlay heights (CSS px) to keep the full lantern framed between them. */
   safeInsets?: { top: number; bottom: number };
 }
 
 export interface RisingBellFrameState {
-  /** Normalized 0..1 open progress (raw linear; eased inside with easeOutCubic). */
-  openProgress: number;
+  /** 0 asleep to 1 fully alight, at an even pace: rising, the fireflies come one by one. */
+  wake: number;
+  /** Turn of the whole lantern on its string, in radians: 0 shows the photo, π the words. */
+  spin?: number;
   /** Elapsed time in seconds for gentle sway, firefly drift, and twinkle. */
   time: number;
   /** Frame delta in seconds (used to advance offering burst particles). */
@@ -43,11 +55,16 @@ export interface RisingBellFrameState {
 
 export interface RisingBellSceneController {
   ready: Promise<void>;
+  /** Compiles shaders and uploads textures in the background, so the first frame is quick. */
+  warmUp: () => Promise<void>;
   resize: (width: number, height: number) => void;
   setSafeInsets: (insets: { top: number; bottom: number } | undefined) => void;
   renderFrame: (state: RisingBellFrameState) => void;
   updatePortrait: (src: string | null, fallback: string, source?: CanvasImageSource | null) => Promise<void>;
   updatePlaque: (nextName: string, nextSub: string) => void;
+  updateBack: (back: LanternBack) => void;
+  /** How many lights and sampaguita were left here. */
+  setOfferings: (lights: number, sampaguita: number) => void;
   spawnBurst: (kind: 'firefly' | 'sampaguita' | 'favourite', reducedMotion: boolean) => void;
   dispose: () => void;
 }
@@ -62,6 +79,36 @@ interface BurstParticle {
   age: number;
   life: number;
 }
+
+/** A sampaguita on the ledge, or on its way down to it. */
+interface Flower {
+  group: THREE.Group;
+  slot: number;
+  falling: boolean;
+  age: number;
+}
+
+/** A firefly on its way into the lantern after someone tapped Light. */
+interface Visitor {
+  rig: { group: THREE.Group; wingL: THREE.Group; wingR: THREE.Group; glow: THREE.Sprite };
+  from: THREE.Vector3;
+  side: number;
+  age: number;
+}
+
+/** Fireflies that come while the lantern wakes, and lights that can wander inside it. */
+const COMERS = 5;
+const INNER_LIGHTS = 8;
+const VISIT_SECONDS = 1.35;
+const FLOWER_SLOTS = 18;
+const FALL_SECONDS = 1.9;
+/** When the `i`th firefly slips in, as a share of the waking. */
+const arrivalOf = (i: number): number => 0.34 + (i / (COMERS - 1)) * 0.5;
+
+const smooth = (from: number, to: number, x: number): number => {
+  const k = Math.max(0, Math.min(1, (x - from) / (to - from)));
+  return k * k * (3 - 2 * k);
+};
 
 interface FireflyRig {
   group: THREE.Group;
@@ -111,8 +158,6 @@ function fireflyFlash(time: number, rate: number, phase: number, duty = 0.56): n
   return 0.24 + 0.76 * env;
 }
 
-export const easeOutCubic = (x: number): number => 1 - Math.pow(1 - x, 3);
-
 function loadImage(src: string, crossOrigin: boolean): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -139,76 +184,6 @@ function makeDuskSkyTex(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, 64, 512);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-function makeBarkTex(): THREE.CanvasTexture {
-  const cv = document.createElement('canvas');
-  cv.width = 512;
-  cv.height = 512;
-  const ctx = cv.getContext('2d')!;
-  ctx.fillStyle = '#5B3E2B';
-  ctx.fillRect(0, 0, 512, 512);
-  // Layered vertical bark plates, deep fissures, and warm sunlit ridges
-  for (let i = 0; i < 280; i++) {
-    const x = (i / 280) * 512;
-    const mod = i % 5;
-    ctx.strokeStyle = mod === 0 ? '#27170E' : mod === 1 ? '#3B2518' : mod === 2 ? '#75523B' : '#856046';
-    ctx.globalAlpha = mod === 0 ? 0.46 : 0.24 + ((i * 19) % 10) * 0.03;
-    ctx.lineWidth = mod === 0 ? 3.5 : 1.8 + (i % 4);
-    ctx.beginPath();
-    for (let y = 0; y <= 512; y += 18) {
-      const w = Math.sin(y * 0.022 + i * 0.73) * 7 + Math.cos(y * 0.055 + i * 0.31) * 2.5;
-      if (y === 0) ctx.moveTo(x + w, y);
-      else ctx.lineTo(x + w, y);
-    }
-    ctx.stroke();
-  }
-  // Subtle horizontal lenticels / knots
-  ctx.globalAlpha = 0.16;
-  ctx.fillStyle = '#24140B';
-  for (let i = 0; i < 45; i++) {
-    const kx = (i * 97) % 490;
-    const ky = (i * 131) % 500;
-    ctx.fillRect(kx, ky, 14 + (i % 18), 2.5);
-  }
-  ctx.globalAlpha = 1;
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(2, 4);
-  return t;
-}
-
-function makeFoliageTex(): THREE.CanvasTexture {
-  const cv = document.createElement('canvas');
-  cv.width = 256;
-  cv.height = 256;
-  const ctx = cv.getContext('2d')!;
-  ctx.fillStyle = '#335E46';
-  ctx.fillRect(0, 0, 256, 256);
-  const shades = ['#214131', '#2B513D', '#3B6B4F', '#4A7C5C', '#1D392B'];
-  for (let i = 0; i < 360; i++) {
-    const x = (i * 73) % 256;
-    const y = (i * 137) % 256;
-    const rx = 8 + (i % 10);
-    const ry = 4 + (i % 5);
-    const rot = ((i * 29) % 314) / 100;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(rot);
-    ctx.fillStyle = shades[i % shades.length]!;
-    ctx.globalAlpha = 0.55;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-  ctx.globalAlpha = 1;
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(2, 2);
   return t;
 }
 
@@ -240,9 +215,10 @@ function makeWoodTex(base = '#6E4427', grain = '#351C0E'): THREE.CanvasTexture {
 
 function makeCapizShellTex(cols = 10, rows = 5): THREE.CanvasTexture {
   const cv = document.createElement('canvas');
-  cv.width = 512;
+  cv.width = 2048;
   cv.height = 512;
   const ctx = cv.getContext('2d')!;
+  ctx.scale(4, 1);
   ctx.fillStyle = '#F5EFE2';
   ctx.fillRect(0, 0, 512, 512);
   const cw = 512 / cols;
@@ -257,22 +233,75 @@ function makeCapizShellTex(cols = 10, rows = 5): THREE.CanvasTexture {
       g.addColorStop(0.65, `rgb(${238 - w},${229 - w},${208 - w})`);
       g.addColorStop(1, `rgb(${216 - w},${204 - w},${182 - w})`);
       ctx.fillStyle = g;
-      ctx.fillRect(x + 3, y + 3, cw - 6, ch - 6);
+      ctx.fillRect(x + 1, y + 3, cw - 2, ch - 6);
     }
   }
-  ctx.fillStyle = '#6A472C';
-  for (let c = 0; c <= cols; c++) ctx.fillRect(c * cw - 2.5, 0, 5, 512);
-  for (let r = 0; r <= rows; r++) ctx.fillRect(0, r * ch - 2.5, 512, 5);
+  ctx.fillStyle = '#8A6034';
+  for (let c = 0; c <= cols; c++) ctx.fillRect(c * cw - 1.2, 0, 2.4, 512);
+  for (let r = 0; r <= rows; r++) ctx.fillRect(0, r * ch - 4, 512, 8);
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
 
+/**
+ * The shadows that leaves throw on the paper once there is light behind it: on the two sides,
+ * clear of the windows. Both halves are alike, so half a turn of the lantern looks the same.
+ */
+function makeLeafShadowTex(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 1024;
+  cv.height = 512;
+  const ctx = cv.getContext('2d')!;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, 1024, 512);
+  // Pixels are wider than they are high by this much on the shade.
+  const wide = (2 * Math.PI * SHADE_RADIUS) / 1024 / (SHADE_HEIGHT / 512);
+  const leaf = (x: number, y: number, long: number, turn: number, dark: number) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1 / wide, 1);
+    ctx.rotate(turn);
+    ctx.fillStyle = `rgba(70, 52, 28, ${dark})`;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(long * 0.45, -long * 0.34, long, 0);
+    ctx.quadraticCurveTo(long * 0.45, long * 0.34, 0, 0);
+    ctx.fill();
+    ctx.restore();
+  };
+  for (const middle of [256, 768]) {
+    ctx.filter = 'blur(3px)';
+    ctx.strokeStyle = 'rgba(70, 52, 28, 0.6)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(middle - 86, -6);
+    ctx.quadraticCurveTo(middle - 34, 170, middle + 26, 330);
+    ctx.stroke();
+    for (let i = 0; i < 8; i++) {
+      const k = (i + 0.6) / 8;
+      const x = middle - 86 + 112 * k - 10 * Math.sin(k * Math.PI);
+      const y = -6 + 336 * k;
+      leaf(x, y, 92 - i * 5, i % 2 ? 0.15 + i * 0.03 : 2.35 - i * 0.03, 0.55 - i * 0.03);
+    }
+    leaf(middle + 26, 330, 74, 1.15, 0.4);
+    ctx.filter = 'blur(6px)';
+    leaf(middle + 70, 60, 120, 2.1, 0.24);
+    leaf(middle - 60, 470, 110, -0.7, 0.2);
+  }
+  ctx.filter = 'none';
+  const t = new THREE.CanvasTexture(cv);
+  t.wrapS = THREE.RepeatWrapping;
+  return t;
+}
+
 function drawPlaqueCanvas(cv: HTMLCanvasElement, name: string, subtitle: string): void {
   const ctx = cv.getContext('2d')!;
-  const w = cv.width;
-  const h = cv.height;
+  const w = 512;
+  const h = 144;
+  ctx.save();
+  ctx.setTransform(cv.width / w, 0, 0, cv.height / h, 0, 0);
   ctx.fillStyle = '#5D3A21';
   ctx.fillRect(0, 0, w, h);
 
@@ -315,43 +344,7 @@ function drawPlaqueCanvas(cv: HTMLCanvasElement, name: string, subtitle: string)
     ctx.fillStyle = '#F4C95D';
     ctx.fillText(sub, w / 2, 106, maxW);
   }
-}
-
-function makePortraitBackTex(): THREE.CanvasTexture {
-  const cv = document.createElement('canvas');
-  cv.width = 256;
-  cv.height = 256;
-  const ctx = cv.getContext('2d')!;
-  const g = ctx.createRadialGradient(128, 128, 12, 128, 128, 130);
-  g.addColorStop(0, '#6B4224');
-  g.addColorStop(1, '#442614');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 256, 256);
-
-  ctx.strokeStyle = 'rgba(244, 201, 93, 0.55)';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.arc(128, 128, 96, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Warm carved firefly star on the back of the medallion
-  ctx.fillStyle = '#F4C95D';
-  ctx.beginPath();
-  ctx.arc(128, 128, 16, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(244, 201, 93, 0.72)';
-  ctx.lineWidth = 3;
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.moveTo(128 + Math.cos(a) * 26, 128 + Math.sin(a) * 26);
-    ctx.lineTo(128 + Math.cos(a) * 48, 128 + Math.sin(a) * 48);
-    ctx.stroke();
-  }
-
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  ctx.restore();
 }
 
 function makeGlowTex(
@@ -400,73 +393,50 @@ function makeFireflyGlowTex(): THREE.CanvasTexture {
 
 function drawPortraitPlaceholder(cv: HTMLCanvasElement): void {
   const ctx = cv.getContext('2d')!;
-  const g = ctx.createRadialGradient(256, 230, 30, 256, 256, 280);
+  const s = cv.width;
+  const g = ctx.createRadialGradient(s * 0.5, s * 0.45, s * 0.06, s * 0.5, s * 0.5, s * 0.55);
   g.addColorStop(0, '#FFF6DF');
   g.addColorStop(0.65, '#E9D6B5');
   g.addColorStop(1, '#C5A57A');
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 512, 512);
+  ctx.fillRect(0, 0, s, s);
 }
 
 function drawPortraitSource(cv: HTMLCanvasElement, source: CanvasImageSource): void {
   const ctx = cv.getContext('2d')!;
+  const s = cv.width;
   const w =
     source instanceof HTMLImageElement
-      ? source.naturalWidth || source.width || 512
+      ? source.naturalWidth || source.width || s
       : source instanceof HTMLCanvasElement
         ? source.width
-        : 512;
+        : s;
   const h =
     source instanceof HTMLImageElement
-      ? source.naturalHeight || source.height || 512
+      ? source.naturalHeight || source.height || s
       : source instanceof HTMLCanvasElement
         ? source.height
-        : 512;
+        : s;
   const side = Math.min(w, h);
   const sx = (w - side) / 2;
   const sy = (h - side) / 2;
-  ctx.clearRect(0, 0, 512, 512);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.clearRect(0, 0, s, s);
   ctx.fillStyle = '#F3EDE2';
-  ctx.fillRect(0, 0, 512, 512);
-  ctx.drawImage(source, sx, sy, side, side, 0, 0, 512, 512);
+  ctx.fillRect(0, 0, s, s);
+  ctx.drawImage(source, sx, sy, side, side, 0, 0, s, s);
 
-  // Gentle warm edge vignette so the photo sits naturally inside the brass bezel
-  const vig = ctx.createRadialGradient(256, 256, 175, 256, 256, 260);
+  // Subtle outer-edge vignette only so the circular photo rests naturally inside the brass bezel without dulling the subject
+  const vig = ctx.createRadialGradient(s * 0.5, s * 0.5, s * 0.38, s * 0.5, s * 0.5, s * 0.51);
   vig.addColorStop(0, 'rgba(58, 46, 40, 0)');
-  vig.addColorStop(1, 'rgba(58, 46, 40, 0.22)');
+  vig.addColorStop(1, 'rgba(58, 46, 40, 0.16)');
   ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, 512, 512);
-}
-
-function makeBranch(
-  points: [number, number, number][],
-  rStart: number,
-  rEnd: number,
-  mat: THREE.Material,
-  tubularSegments = 24,
-  radialSegments = 12,
-): THREE.Mesh {
-  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
-  const geo = new THREE.TubeGeometry(curve, tubularSegments, rStart, radialSegments, false);
-  const pos = geo.attributes.position!;
-  const ringVerts = radialSegments + 1;
-  for (let i = 0; i < pos.count; i++) {
-    const t = Math.min(1, Math.floor(i / ringVerts) / tubularSegments);
-    const center = curve.getPointAt(t);
-    const f = THREE.MathUtils.lerp(1, rEnd / rStart, t);
-    pos.setXYZ(
-      i,
-      center.x + (pos.getX(i) - center.x) * f,
-      center.y + (pos.getY(i) - center.y) * f,
-      center.z + (pos.getZ(i) - center.z) * f,
-    );
-  }
-  geo.computeVertexNormals();
-  return new THREE.Mesh(geo, mat);
+  ctx.fillRect(0, 0, s, s);
 }
 
 /**
- * Shared Three.js Rising Capiz Bell-Lantern scene used by both the interactive
+ * Shared Three.js capiz lantern scene used by both the interactive
  * MemorialLanternStage and the live / exported 3D Share Card (PNG, GIF, JPEG).
  */
 export function createRisingBellScene(options: RisingBellSceneOptions): RisingBellSceneController {
@@ -474,19 +444,21 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     canvas,
     name,
     subtitle,
+    back = plainBack(name),
     photoUrl = null,
     photoSource = null,
     fallbackPortraitUrl,
     lightsCount,
+    sampaguitaCount = 0,
     antialias,
     dpr,
     highQuality,
     preserveDrawingBuffer = false,
     viewOffsetX = 0,
     distanceScale = 1,
-    lookAtY = 0.02,
-    treeScale = 1,
+    lookAtY = -0.16,
     showParkGround = false,
+    hangStill = false,
     safeInsets,
   } = options;
 
@@ -504,7 +476,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   renderer.toneMappingExposure = 1.16;
   if (highQuality) {
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
   }
 
   const scene = new THREE.Scene();
@@ -512,7 +484,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   scene.background = skyTex;
   scene.fog = new THREE.FogExp2('#133747', 0.04);
 
-  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 60);
+  const camera = new THREE.PerspectiveCamera(CLOSEUP_FOV, 1, 0.1, 60);
   scene.add(new THREE.HemisphereLight('#94D0E0', '#4A6854', 1.12));
 
   const duskSun = new THREE.DirectionalLight('#FFD8A6', 1.25);
@@ -524,8 +496,9 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   moonRim.position.set(-5, 3.8, -2.5);
   scene.add(moonRim);
 
-  const innerLight = new THREE.PointLight('#FFCE7A', 0.8, 16, 1.4);
-  innerLight.position.set(0, 0.1, 0.5);
+  // The lantern's own light on the tree, its ledge and nameplate
+  const innerLight = new THREE.PointLight('#FFCE7A', 0.7, 16, 1.3);
+  innerLight.position.set(0, 0.92, 0.28);
   scene.add(innerLight);
 
   // Warm lantern-to-tree bounce light illuminating the long bark trunk, forked boughs, roots, and leaf undersides
@@ -539,86 +512,109 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   scene.add(rootFill);
 
   // Procedural PBR textures
-  const barkTex = makeBarkTex();
-  const foliageTex = makeFoliageTex();
+  const bark = barkTextures();
   const woodTex = makeWoodTex('#6E4427', '#351C0E');
   const darkWoodTex = makeWoodTex('#4B2D19', '#221107');
   const capizCylTex = makeCapizShellTex(10, 5);
-  const portraitBackTex = makePortraitBackTex();
+  const leafShadowTex = makeLeafShadowTex();
   const fireflyGlowTex = makeFireflyGlowTex();
-  const sampGlowTex = makeGlowTex('rgba(255, 255, 250, 1)', 'rgba(248, 240, 220, 0.72)', 'rgba(248, 240, 220, 0)');
+  const haloTex = makeGlowTex('rgba(255, 206, 122, 0.95)', 'rgba(250, 180, 84, 0.42)', 'rgba(240, 170, 80, 0)');
   const favGlowTex = makeGlowTex('rgba(255, 245, 210, 1)', 'rgba(232, 131, 58, 0.72)', 'rgba(232, 131, 58, 0)');
 
-  // Dynamic pet portrait canvas texture
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+  // High-resolution dynamic pet portrait canvas texture (1024x1024 for crisp closeups and HD share cards)
   const portraitCanvas = document.createElement('canvas');
-  portraitCanvas.width = 512;
-  portraitCanvas.height = 512;
+  portraitCanvas.width = 1024;
+  portraitCanvas.height = 1024;
   drawPortraitPlaceholder(portraitCanvas);
   const portraitTex = new THREE.CanvasTexture(portraitCanvas);
   portraitTex.colorSpace = THREE.SRGBColorSpace;
-  portraitTex.anisotropy = 4;
+  portraitTex.anisotropy = maxAniso;
+  portraitTex.minFilter = THREE.LinearMipmapLinearFilter;
+  portraitTex.magFilter = THREE.LinearFilter;
 
-  // Dynamic dangling narra nameplate canvas texture
+  // High-resolution dynamic dangling narra nameplate canvas texture (1024x288)
   const plaqueCanvas = document.createElement('canvas');
-  plaqueCanvas.width = 512;
-  plaqueCanvas.height = 144;
+  plaqueCanvas.width = 1024;
+  plaqueCanvas.height = 288;
   drawPlaqueCanvas(plaqueCanvas, name, subtitle);
   const plaqueTex = new THREE.CanvasTexture(plaqueCanvas);
   plaqueTex.colorSpace = THREE.SRGBColorSpace;
-  plaqueTex.anisotropy = 4;
+  plaqueTex.anisotropy = maxAniso;
+  plaqueTex.minFilter = THREE.LinearMipmapLinearFilter;
+  plaqueTex.magFilter = THREE.LinearFilter;
+
+  // The round paper at the back, with the pet's life around it
+  const wordsCanvas = document.createElement('canvas');
+  wordsCanvas.width = 1024;
+  wordsCanvas.height = 1024;
+  let written = back;
+  drawBack(wordsCanvas, written);
+  const wordsTex = new THREE.CanvasTexture(wordsCanvas);
+  wordsTex.colorSpace = THREE.SRGBColorSpace;
+  wordsTex.anisotropy = maxAniso;
 
   // Shared materials
-  const matBark = new THREE.MeshStandardMaterial({
-    color: '#9C7558',
-    map: barkTex,
-    bumpMap: barkTex,
-    bumpScale: 0.08,
-    roughness: 0.88,
-    metalness: 0.02,
-  });
+  const matTree = new THREE.MeshStandardMaterial({ color: '#745B42', ...bark, vertexColors: true, roughness: 0.92 });
+  const matLeaves = leafMaterial();
   const matNarra = new THREE.MeshStandardMaterial({ map: woodTex, bumpMap: woodTex, bumpScale: 0.018, roughness: 0.58, metalness: 0.05 });
   const matDarkWood = new THREE.MeshStandardMaterial({ map: darkWoodTex, bumpMap: darkWoodTex, bumpScale: 0.015, roughness: 0.54, metalness: 0.08 });
   const matRope = new THREE.MeshStandardMaterial({ color: '#D4BE94', roughness: 0.88 });
   const matBrass = new THREE.MeshStandardMaterial({ color: '#E3BA60', roughness: 0.26, metalness: 0.8 });
-  const matLeafA = new THREE.MeshStandardMaterial({
-    color: '#427A58',
-    map: foliageTex,
-    bumpMap: foliageTex,
-    bumpScale: 0.045,
-    roughness: 0.8,
-  });
-  const matLeafB = new THREE.MeshStandardMaterial({
-    color: '#538E66',
-    map: foliageTex,
-    bumpMap: foliageTex,
-    bumpScale: 0.04,
-    roughness: 0.78,
-  });
-  const matLeafC = new THREE.MeshStandardMaterial({
-    color: '#326147',
-    map: foliageTex,
-    bumpMap: foliageTex,
-    bumpScale: 0.05,
-    roughness: 0.84,
-  });
   const matBud = new THREE.MeshStandardMaterial({ color: '#FFFDF7', emissive: '#FFF0C4', emissiveIntensity: 0.18, roughness: 0.5 });
   const matPetal = new THREE.MeshStandardMaterial({ color: '#FFFDF8', emissive: '#FFF3D4', emissiveIntensity: 0.16, roughness: 0.48 });
   const matCenter = new THREE.MeshStandardMaterial({ color: '#F4C95D', roughness: 0.4 });
   const matSmallLeaf = new THREE.MeshStandardMaterial({ color: '#466E4F', roughness: 0.72 });
+  // Paper lit from inside: evenly by the lantern's light, and softly wherever a firefly is
+  // behind it. Leaves throw their shadows on it once there is light.
+  const paper = {
+    uWake: { value: 0 },
+    uShadows: { value: leafShadowTex },
+    uFireflies: { value: Array.from({ length: INNER_LIGHTS }, () => new THREE.Vector4()) },
+  };
   const matCapizCyl = new THREE.MeshStandardMaterial({
     map: capizCylTex,
-    color: '#FFF9EC',
-    emissive: new THREE.Color('#F4C95D'),
-    emissiveIntensity: 0.28,
-    roughness: 0.22,
-    metalness: 0.04,
-    transparent: true,
-    opacity: 0.92,
-    side: THREE.DoubleSide,
+    color: '#D9BC8A',
+    emissive: new THREE.Color('#FFB04A'),
+    emissiveMap: capizCylTex,
+    emissiveIntensity: 0.3,
+    roughness: 0.42,
+    metalness: 0.02,
   });
-  const matPlaque = new THREE.MeshStandardMaterial({ map: plaqueTex, roughness: 0.45, metalness: 0.15 });
-  const matPhoto = new THREE.MeshStandardMaterial({ map: portraitTex, roughness: 0.36 });
-  const matPhotoBack = new THREE.MeshStandardMaterial({ map: portraitBackTex, roughness: 0.5, metalness: 0.12 });
+  matCapizCyl.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, paper);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\n varying vec3 vOnShade;\n varying vec2 vAround;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n vOnShade = position;\n vAround = uv;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vOnShade;
+        varying vec2 vAround;
+        uniform float uWake;
+        uniform sampler2D uShadows;
+        uniform vec4 uFireflies[${INNER_LIGHTS}];`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        float shadow = mix(1.0, texture2D(uShadows, vAround).r, 0.8 * uWake);
+        // Brightest around the middle, where the light is.
+        totalEmissiveRadiance *= mix(1.0, 1.18 - 0.42 * vOnShade.y * vOnShade.y, uWake);
+        for (int i = 0; i < ${INNER_LIGHTS}; i++) {
+          vec3 away = vOnShade - uFireflies[i].xyz;
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.86, 0.36) * uFireflies[i].w * exp(-dot(away, away) * 16.0);
+        }
+        totalEmissiveRadiance *= shadow;
+        diffuseColor.rgb *= shadow;`,
+      );
+  };
+  const matPlaque = new THREE.MeshStandardMaterial({ map: plaqueTex, roughness: 0.62, metalness: 0.08 });
+  // Glare-free archival portrait finish: true-to-photo clarity without specular hotspot from lantern lights
+  const matPhoto = new THREE.MeshBasicMaterial({ map: portraitTex, toneMapped: false });
+  const matWords = new THREE.MeshBasicMaterial({ map: wordsTex, toneMapped: false });
   const matFireflyBody = new THREE.MeshStandardMaterial({
     color: '#3A2B1C',
     emissive: new THREE.Color('#473B12'),
@@ -635,8 +631,6 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   });
 
   // Shared small geometries (reused to keep draw/memory footprint lean)
-  const tuftGeoA = new THREE.IcosahedronGeometry(0.85, 2);
-  const tuftGeoB = new THREE.DodecahedronGeometry(0.78, 2);
   const budGeo = new THREE.SphereGeometry(0.036, 7, 7);
   const petalGeo = new THREE.SphereGeometry(0.032, 6, 6);
   const centerGeo = new THREE.SphereGeometry(0.018, 6, 6);
@@ -647,362 +641,45 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   const ffTailGeo = new THREE.SphereGeometry(0.0095, 7, 7);
   const ffWingGeo = new THREE.CircleGeometry(0.0155, 8);
 
-  // Ancient Philippine acacia / balete remembrance tree:
-  // long sculptural gnarled trunk with creeping buttress & aerial roots,
-  // visible multi-tiered spreading boughs, secondary forks & twigs, and airy layered foliage.
-  const ts = Math.max(0.85, treeScale);
-  const trunkZ = -2.45 - (ts - 1) * 0.95;
-  const groundY = showParkGround ? -4.35 : -4.0;
-  const bs = 0.92 + (ts - 1) * 0.55;
-  const rs = Math.sqrt(ts);
-
-  const canopy = new THREE.Group();
-
-  // Long sculptural gnarled trunk with organic S-curve & wide root-to-crown taper
-  canopy.add(
-    makeBranch(
-      [
-        [0.16, groundY - 0.15, trunkZ - 0.16],
-        [0.11, groundY + 1.5, trunkZ - 0.09],
-        [0.02, -0.8, trunkZ - 0.02],
-        [-0.04, 1.35, trunkZ + 0.05],
-        [-0.02, 2.75, trunkZ + 0.02],
-        [0.08, 4.35 + (ts - 1) * 0.7, trunkZ - 0.14],
-      ],
-      0.86 * rs,
-      0.2 * rs,
-      matBark,
-      34,
-      16,
-    ),
-  );
-
-  // Sculpted balete-style clinging aerial roots weaving down the long tree body
-  const clingingSpecs: ReadonlyArray<[number, number, number, number]> = [
-    [-0.44 * rs, 2.55, 0.24, 0.13 * rs],
-    [0.42 * rs, 2.45, 0.22, 0.12 * rs],
-    [-0.22 * rs, 2.15, 0.42, 0.095 * rs],
-    [0.24 * rs, 2.25, 0.4, 0.09 * rs],
-  ];
-  for (let i = 0; i < clingingSpecs.length; i++) {
-    const [ox, topY, zOff, rad] = clingingSpecs[i]!;
-    const dir = ox < 0 ? -1 : 1;
-    canopy.add(
-      makeBranch(
-        [
-          [ox * 0.6, topY, trunkZ + zOff * 0.5],
-          [ox * 1.05, 0.45, trunkZ + zOff],
-          [ox * 0.95 + dir * 0.24, groundY + 1.85, trunkZ + zOff * 1.05],
-          [ox * 1.65 + dir * 0.72, groundY + 0.45, trunkZ + zOff * 1.65],
-          [ox * 2.5 + dir * 1.35, groundY - 0.08, trunkZ + zOff * 2.3],
-        ],
-        rad,
-        rad * 0.48,
-        matBark,
-        22,
-        8,
-      ),
-    );
-  }
-
-  // 8 flaring root buttresses + forked surface roots creeping organically across the dusk lawn
-  const rootCount = 8;
-  for (let i = 0; i < rootCount; i++) {
-    const a = (i / rootCount) * Math.PI * 2 + 0.22;
-    const reach = (2.55 + (i % 3) * 0.62) * rs;
-    const startH = groundY + 2.05 + (i % 2) * 0.55;
-    const cx = Math.cos(a);
-    const sz = Math.sin(a);
-    const midX = 0.14 + cx * reach * 0.52;
-    const midZ = trunkZ - 0.12 + sz * reach * 0.52;
-    const endX = 0.14 + cx * reach;
-    const endZ = trunkZ - 0.12 + sz * reach;
-
-    canopy.add(
-      makeBranch(
-        [
-          [0.14 + cx * 0.34 * rs, startH, trunkZ - 0.12 + sz * 0.34 * rs],
-          [0.14 + cx * reach * 0.3, groundY + 0.98, trunkZ - 0.12 + sz * reach * 0.3],
-          [midX, groundY + 0.28, midZ],
-          [endX, groundY - 0.08, endZ],
-        ],
-        0.32 * rs,
-        0.08 * rs,
-        matBark,
-        16,
-        9,
-      ),
-    );
-
-    // Forked secondary root toe branching off every root buttress
-    const forkAngle = a + (i % 2 === 0 ? 0.46 : -0.46);
-    const forkReach = reach * 0.65;
-    canopy.add(
-      makeBranch(
-        [
-          [midX, groundY + 0.28, midZ],
-          [midX + Math.cos(forkAngle) * forkReach * 0.5, groundY + 0.14, midZ + Math.sin(forkAngle) * forkReach * 0.5],
-          [midX + Math.cos(forkAngle) * forkReach, groundY - 0.08, midZ + Math.sin(forkAngle) * forkReach],
-        ],
-        0.14 * rs,
-        0.045 * rs,
-        matBark,
-        10,
-        7,
-      ),
-    );
-  }
-
-  // Forward-reaching lantern bough + curled upper twig extending naturally from the trunk to (0, 1.98, 0)
-  canopy.add(
-    makeBranch(
-      [
-        [0, 2.52, trunkZ + 0.05],
-        [0.05, 2.22, trunkZ * 0.52],
-        [0, 1.98, 0],
-        [0.08, 1.94, 0.42],
-        [0.24, 2.08, 0.72],
-      ],
-      0.24 * rs,
-      0.045,
-      matBark,
-      22,
-      12,
-    ),
-    makeBranch(
-      [
-        [0.03, 2.18, trunkZ * 0.45],
-        [-0.45, 2.48, trunkZ * 0.25],
-        [-0.95, 2.86, trunkZ * 0.12],
-      ],
-      0.11 * rs,
-      0.035,
-      matBark,
-      12,
-      8,
-    ),
-    makeBranch(
-      [
-        [0.03, 2.16, trunkZ * 0.42],
-        [0.52, 2.52, trunkZ * 0.22],
-        [1.08, 2.94, trunkZ * 0.1],
-      ],
-      0.11 * rs,
-      0.035,
-      matBark,
-      12,
-      8,
-    ),
-  );
-
-  // Multi-tiered spreading acacia boughs with visible secondary forks & slender twigs
-  const leftBoughPts: [number, number, number][] = [
-    [-0.1, 2.38, trunkZ + 0.04],
-    [-1.7 * bs, 2.66, trunkZ * 0.56],
-    [-3.45 * bs, 2.72, trunkZ * 0.34],
-    [-5.1 * bs, 3.12, trunkZ * 0.46],
-  ];
-  const rightBoughPts: [number, number, number][] = [
-    [0.1, 2.46, trunkZ + 0.04],
-    [1.75 * bs, 2.74, trunkZ * 0.54],
-    [3.55 * bs, 2.78, trunkZ * 0.3],
-    [5.2 * bs, 3.18, trunkZ * 0.42],
-  ];
-  const midLeftPts: [number, number, number][] = [
-    [-0.08, 2.95, trunkZ],
-    [-1.55 * bs, 3.85, trunkZ - 0.18],
-    [-3.25 * bs, 4.45, trunkZ - 0.3],
-    [-4.35 * bs, 4.95, trunkZ - 0.45],
-  ];
-  const midRightPts: [number, number, number][] = [
-    [0.08, 3.05, trunkZ],
-    [1.6 * bs, 3.92, trunkZ - 0.15],
-    [3.35 * bs, 4.52, trunkZ - 0.25],
-    [4.45 * bs, 5.02, trunkZ - 0.4],
-  ];
-  const crownLeftPts: [number, number, number][] = [
-    [-0.04, 3.65, trunkZ - 0.06],
-    [-0.95 * bs, 4.75, trunkZ - 0.3],
-    [-1.95 * bs, 5.45, trunkZ - 0.5],
-  ];
-  const crownRightPts: [number, number, number][] = [
-    [0.06, 3.75, trunkZ - 0.06],
-    [1.05 * bs, 4.82, trunkZ - 0.28],
-    [2.05 * bs, 5.52, trunkZ - 0.48],
-  ];
-  const backBoughPts: [number, number, number][] = [
-    [0.02, 2.95, trunkZ - 0.08],
-    [0.2, 3.9, trunkZ - 1.85 * bs],
-    [-0.25, 4.55, trunkZ - 3.45 * bs],
-  ];
-
-  // Secondary forks & reaching twigs branching off the main limbs so real wood weaves visibly through the canopy
-  const subBranches: ReadonlyArray<{ pts: [number, number, number][]; r0: number; r1: number }> = [
-    // Left lower limb forks
-    {
-      pts: [
-        leftBoughPts[1]!,
-        [-2.35 * bs, 3.28, trunkZ * 0.36],
-        [-3.15 * bs, 3.78, trunkZ * 0.22],
-      ],
-      r0: 0.14 * rs,
-      r1: 0.04,
-    },
-    {
-      pts: [
-        leftBoughPts[2]!,
-        [-4.15 * bs, 2.48, trunkZ * 0.18],
-        [-4.95 * bs, 2.62, trunkZ * 0.08],
-      ],
-      r0: 0.11 * rs,
-      r1: 0.032,
-    },
-    {
-      pts: [
-        leftBoughPts[2]!,
-        [-4.0 * bs, 3.45, trunkZ * 0.46],
-        [-4.65 * bs, 4.02, trunkZ * 0.56],
-      ],
-      r0: 0.11 * rs,
-      r1: 0.032,
-    },
-    // Right lower limb forks
-    {
-      pts: [
-        rightBoughPts[1]!,
-        [2.42 * bs, 3.35, trunkZ * 0.34],
-        [3.22 * bs, 3.86, trunkZ * 0.2],
-      ],
-      r0: 0.14 * rs,
-      r1: 0.04,
-    },
-    {
-      pts: [
-        rightBoughPts[2]!,
-        [4.22 * bs, 2.55, trunkZ * 0.14],
-        [5.05 * bs, 2.7, trunkZ * 0.05],
-      ],
-      r0: 0.11 * rs,
-      r1: 0.032,
-    },
-    {
-      pts: [
-        rightBoughPts[2]!,
-        [4.05 * bs, 3.52, trunkZ * 0.42],
-        [4.75 * bs, 4.1, trunkZ * 0.52],
-      ],
-      r0: 0.11 * rs,
-      r1: 0.032,
-    },
-    // Upper limb forks
-    {
-      pts: [
-        midLeftPts[1]!,
-        [-1.85 * bs, 4.55, trunkZ + 0.4],
-        [-2.55 * bs, 5.05, trunkZ + 0.72],
-      ],
-      r0: 0.12 * rs,
-      r1: 0.035,
-    },
-    {
-      pts: [
-        midRightPts[1]!,
-        [1.92 * bs, 4.62, trunkZ + 0.38],
-        [2.65 * bs, 5.12, trunkZ + 0.7],
-      ],
-      r0: 0.12 * rs,
-      r1: 0.035,
-    },
-    // Small gnarled lower-trunk side shoot for natural age character
-    {
-      pts: [
-        [-0.18 * rs, 0.85, trunkZ + 0.02],
-        [-0.95 * rs, 1.18, trunkZ + 0.18],
-        [-1.55 * rs, 1.52, trunkZ + 0.32],
-      ],
-      r0: 0.11 * rs,
-      r1: 0.03,
-    },
-    {
-      pts: [
-        [0.18 * rs, 1.25, trunkZ + 0.02],
-        [1.02 * rs, 1.56, trunkZ + 0.22],
-        [1.62 * rs, 1.88, trunkZ + 0.36],
-      ],
-      r0: 0.1 * rs,
-      r1: 0.028,
-    },
-  ];
-
-  canopy.add(
-    makeBranch(leftBoughPts, 0.3 * rs, 0.06, matBark, 22, 12),
-    makeBranch(rightBoughPts, 0.3 * rs, 0.06, matBark, 22, 12),
-    makeBranch(midLeftPts, 0.24 * rs, 0.055, matBark, 18, 10),
-    makeBranch(midRightPts, 0.24 * rs, 0.055, matBark, 18, 10),
-    makeBranch(crownLeftPts, 0.2 * rs, 0.05, matBark, 14, 10),
-    makeBranch(crownRightPts, 0.2 * rs, 0.05, matBark, 14, 10),
-    makeBranch(backBoughPts, 0.24 * rs, 0.07, matBark, 16, 10),
-  );
-  for (const sb of subBranches) {
-    canopy.add(makeBranch(sb.pts, sb.r0, sb.r1, matBark, 12, 8));
-  }
-
-  // Airy layered foliage puffs perched around the branch tips & upper crown so the gnarled boughs show through clearly
-  const foliage = new THREE.Group();
-  const leafMats = [matLeafA, matLeafB, matLeafC];
-  const makeCanopyCluster = (x: number, y: number, z: number, rx: number, ry: number, rz: number, seed: number) => {
-    const g = new THREE.Group();
-    g.position.set(x, y, z);
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2 + seed;
-      const m = new THREE.Mesh(i % 2 === 0 ? tuftGeoA : tuftGeoB, leafMats[(i + seed) % leafMats.length]!);
-      const localS = i === 0 ? 1 : 0.7 + ((i * 7 + seed) % 3) * 0.1;
-      m.scale.set(rx * localS, ry * localS, rz * localS);
-      if (i > 0) {
-        m.position.set(
-          Math.cos(a) * rx * 0.56,
-          (i % 2 === 0 ? 0.16 : -0.1) * ry,
-          Math.sin(a) * rz * 0.52,
-        );
-      }
-      m.rotation.set(0.15 * Math.sin(a), a, 0.12 * Math.cos(a));
-      g.add(m);
-    }
-    return g;
+  // The park's own tree, at the size it has beside a park lantern: the lantern hangs from the
+  // bough that comes towards the camera, 1.3 m out from the trunk.
+  const METRE = 1 / LANTERN_SCALE;
+  const groundY = -LANTERN_HEIGHT * METRE;
+  const trunkZ = -1.3 * METRE;
+  const makeCrown = (detail: 'near' | 'far', x: number, y: number, z: number, wide: number, turn: number) => {
+    const crown = new THREE.Mesh(treeCrown(detail), matLeaves);
+    crown.position.set(x, y, z);
+    crown.rotation.y = turn;
+    crown.scale.setScalar(wide / CROWN.radius);
+    return crown;
   };
 
-  const cs = 0.84 + (ts - 1) * 0.62;
-  const canopySpecs: ReadonlyArray<[number, number, number, number, number, number, number]> = [
-    // High sunlit acacia umbrella crown
-    [0, 5.45 + (ts - 1) * 0.7, trunkZ - 0.2, 2.05 * cs, 1.05 * cs, 1.85 * cs, 1],
-    [-1.95 * bs, 5.35 + (ts - 1) * 0.65, trunkZ - 0.35, 1.65 * cs, 0.88 * cs, 1.45 * cs, 2],
-    [2.05 * bs, 5.42 + (ts - 1) * 0.65, trunkZ - 0.3, 1.65 * cs, 0.88 * cs, 1.45 * cs, 3],
-    // Forward overhanging leaf tufts well above the lantern (leaving wooden boughs visible underneath!)
-    [-1.15 * cs, 3.82 + (ts - 1) * 0.35, trunkZ * 0.32, 1.15 * cs, 0.62 * cs, 1.05 * cs, 4],
-    [1.22 * cs, 3.88 + (ts - 1) * 0.35, trunkZ * 0.3, 1.15 * cs, 0.62 * cs, 1.05 * cs, 5],
-    // Left sweeping branch-tip clusters
-    [-3.15 * bs, 3.85 + (ts - 1) * 0.25, trunkZ * 0.32, 1.42 * cs, 0.72 * cs, 1.25 * cs, 6],
-    [-4.95 * bs, 3.45 + (ts - 1) * 0.22, trunkZ * 0.42, 1.32 * cs, 0.65 * cs, 1.15 * cs, 7],
-    [-4.25 * bs, 4.95 + (ts - 1) * 0.45, trunkZ - 0.35, 1.45 * cs, 0.78 * cs, 1.3 * cs, 8],
-    // Right sweeping branch-tip clusters
-    [3.25 * bs, 3.92 + (ts - 1) * 0.25, trunkZ * 0.28, 1.42 * cs, 0.72 * cs, 1.25 * cs, 9],
-    [5.05 * bs, 3.52 + (ts - 1) * 0.22, trunkZ * 0.38, 1.32 * cs, 0.65 * cs, 1.15 * cs, 10],
-    [4.35 * bs, 5.02 + (ts - 1) * 0.45, trunkZ - 0.3, 1.45 * cs, 0.78 * cs, 1.3 * cs, 11],
-    // Small leaf sprigs on the gnarled lower-trunk side shoots
-    [-1.58 * rs, 1.66, trunkZ + 0.34, 0.42 * cs, 0.26 * cs, 0.38 * cs, 12],
-    [1.66 * rs, 2.02, trunkZ + 0.38, 0.42 * cs, 0.26 * cs, 0.38 * cs, 13],
-    // Deep rear canopy fullness
-    [0, 4.8 + (ts - 1) * 0.55, trunkZ - 2.6 * bs, 1.95 * cs, 0.98 * cs, 1.65 * cs, 14],
-  ];
-  for (const [x, y, z, rx, ry, rz, seed] of canopySpecs) {
-    foliage.add(makeCanopyCluster(x, y, z, rx, ry, rz, seed));
+  const canopy = new THREE.Group();
+  canopy.position.set(0, groundY, trunkZ);
+  canopy.scale.setScalar(METRE);
+  const wood = new THREE.Mesh(treeWood('near'), matTree);
+  wood.rotation.y = 0.9;
+  wood.scale.y = 3.3 / TREE_HEIGHT;
+  const sprouts = new THREE.Mesh(treeSprouts(), matLeaves);
+  sprouts.rotation.y = 0.9;
+  canopy.add(wood, sprouts);
+  for (let i = 0; i < 3; i++) {
+    const bough = new THREE.Mesh(lanternBough(), matTree);
+    bough.position.y = LANTERN_HEIGHT + LANTERN_HEIGHT_STEP * i + STRING_TOP - 1;
+    bough.rotation.y = -Math.PI / 2 - (i * 2 * Math.PI) / 3;
+    bough.scale.x = 1.3;
+    canopy.add(bough);
   }
+  const foliage = new THREE.Group();
+  foliage.add(makeCrown('near', 0, 3.4, 0, 1.75, 0.9));
+  canopy.add(foliage);
+  scene.add(canopy);
 
   // Hanging sampaguita garlands physically attached right to the left & right wooden boughs
   const makeHangingGarland = (x: number, y: number, z: number, len = 0.88): THREE.Group => {
     const g = new THREE.Group();
     g.position.set(x, y, z);
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, len, 5), matLeafB);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, len, 5), matSmallLeaf);
     stem.position.y = -len / 2;
     g.add(stem);
     const n = Math.max(4, Math.floor(len / 0.12));
@@ -1014,19 +691,14 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     return g;
   };
 
-  foliage.add(
-    makeHangingGarland(leftBoughPts[1]![0], leftBoughPts[1]![1] - 0.06, leftBoughPts[1]![2], 0.95),
-    makeHangingGarland(rightBoughPts[1]![0], rightBoughPts[1]![1] - 0.06, rightBoughPts[1]![2], 0.88),
-    makeHangingGarland(leftBoughPts[2]![0], leftBoughPts[2]![1] - 0.05, leftBoughPts[2]![2], 0.74),
-    makeHangingGarland(rightBoughPts[2]![0], rightBoughPts[2]![1] - 0.05, rightBoughPts[2]![2], 0.72),
-  );
-  canopy.add(foliage);
-  scene.add(canopy);
+  const garlandZ = trunkZ + 0.72 * 1.3 * METRE;
+  const garlandY = (STRING_TOP - 0.09) * METRE;
+  scene.add(makeHangingGarland(0, garlandY, garlandZ, 0.95), makeHangingGarland(0.06, garlandY - 0.1, garlandZ - 0.55, 0.72));
 
   // In full-screen clicked park view, ground the long tree on the dusk island lawn with tall branching companion trees
   if (showParkGround) {
     const lawn = new THREE.Mesh(
-      new THREE.CircleGeometry(34, 40),
+      new THREE.CircleGeometry(60, 48),
       new THREE.MeshStandardMaterial({ color: '#32563F', roughness: 0.96 }),
     );
     lawn.rotation.x = -Math.PI / 2;
@@ -1034,49 +706,32 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     scene.add(lawn);
 
     const sea = new THREE.Mesh(
-      new THREE.CircleGeometry(90, 40),
+      new THREE.CircleGeometry(150, 48),
       new THREE.MeshStandardMaterial({ color: '#1C4654', roughness: 0.9 }),
     );
     sea.rotation.x = -Math.PI / 2;
     sea.position.set(0, groundY - 0.22, -16);
     scene.add(sea);
 
-    const neighborTrees: ReadonlyArray<{ x: number; z: number; h: number; r: number }> = [
-      { x: -10.5, z: -11.5, h: 6.9, r: 2.4 },
-      { x: 11.2, z: -12.2, h: 7.3, r: 2.6 },
-      { x: -16.0, z: -16.5, h: 6.6, r: 2.3 },
-      { x: 16.5, z: -17.0, h: 7.1, r: 2.5 },
+    const others = new THREE.Group();
+    others.position.y = groundY;
+    others.scale.setScalar(METRE);
+    const far = treeWood('far');
+    const spots: ReadonlyArray<[x: number, z: number, height: number, canopy: number]> = [
+      [-5.2, -7.5, 3.1, 2.3],
+      [5.6, -8.4, 3.4, 2.5],
+      [-9.5, -13, 3.0, 2.3],
+      [1.6, -15, 3.3, 2.4],
+      [10.5, -14, 3.2, 2.5],
     ];
-    for (let i = 0; i < neighborTrees.length; i++) {
-      const nt = neighborTrees[i]!;
-      const nTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.48, nt.h, 10), matBark);
-      nTrunk.position.set(nt.x, groundY + nt.h / 2, nt.z);
-      const forkY = groundY + nt.h * 0.74;
-      const nLimbL = makeBranch(
-        [
-          [nt.x, forkY, nt.z],
-          [nt.x - nt.r * 0.75, forkY + 1.3, nt.z + 0.2],
-        ],
-        0.16,
-        0.06,
-        matBark,
-        8,
-        6,
-      );
-      const nLimbR = makeBranch(
-        [
-          [nt.x, forkY + 0.15, nt.z],
-          [nt.x + nt.r * 0.78, forkY + 1.4, nt.z - 0.2],
-        ],
-        0.16,
-        0.06,
-        matBark,
-        8,
-        6,
-      );
-      const nCrown = makeCanopyCluster(nt.x, groundY + nt.h + nt.r * 0.18, nt.z, nt.r, nt.r * 0.52, nt.r * 0.88, i + 15);
-      scene.add(nTrunk, nLimbL, nLimbR, nCrown);
-    }
+    spots.forEach(([x, z, height, width], i) => {
+      const tree = new THREE.Mesh(far, matTree);
+      tree.position.set(x, 0, z);
+      tree.rotation.y = i * 1.3;
+      tree.scale.y = height / TREE_HEIGHT;
+      others.add(tree, makeCrown('far', x, height + 0.08, z, width * 0.8, i * 1.3));
+    });
+    scene.add(others);
   }
 
   // Distant twinkling fireflies scattered across the dusk canopy and far island grove
@@ -1183,97 +838,87 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   };
 
   // =========================================================================
-  // RISING CAPIZ BELL-LANTERN
+  // THE CAPIZ LANTERN
   // =========================================================================
   const swing = new THREE.Group();
-  swing.position.set(0, 1.94, 0);
+  const hangY = STRING_TOP * METRE;
+  swing.position.set(0, hangY, 0);
   scene.add(swing);
 
   const ropeLoop = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.032, 8, 16), matRope);
   ropeLoop.position.y = 0.04;
-  const mainCord = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.05, 8), matRope);
-  mainCord.position.y = -1.02;
+  const mainCord = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, hangY - 1.05, 8), matRope);
+  mainCord.position.y = -(hangY - 1.05) / 2;
   swing.add(ropeLoop, mainCord);
 
-  // Open-air circular hardwood altar suspended on 3 slender brass chains
   const altar = new THREE.Group();
-  altar.position.y = -1.94;
+  altar.position.y = -hangY;
   swing.add(altar);
 
-  const topHub = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.1, 16), matBrass);
-  topHub.position.y = 1.05;
-  const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.82, 0.14, 32), matNarra);
-  tray.position.y = -0.82;
-  const trayRim = new THREE.Mesh(new THREE.TorusGeometry(0.94, 0.035, 8, 36), matBrass);
+  // The hardwood ledge under the shade
+  const tray = new THREE.Mesh(new THREE.CylinderGeometry(LEDGE_RADIUS, 0.88, 0.14, 40), matNarra);
+  tray.position.y = LEDGE_Y - 0.07;
+  const trayRim = new THREE.Mesh(new THREE.TorusGeometry(LEDGE_RADIUS, 0.03, 8, 48), matBrass);
   trayRim.rotation.x = Math.PI / 2;
-  trayRim.position.y = -0.75;
-  altar.add(topHub, tray, trayRim);
+  trayRim.position.y = LEDGE_Y - 0.01;
+  altar.add(tray, trayRim);
 
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
-    const start = new THREE.Vector3(Math.cos(a) * 0.18, 1.02, Math.sin(a) * 0.18);
-    const end = new THREE.Vector3(Math.cos(a) * 0.9, -0.75, Math.sin(a) * 0.9);
-    const mid = start.clone().add(end).multiplyScalar(0.5);
-    const len = start.distanceTo(end);
-    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, len, 6), matBrass);
-    chain.position.copy(mid);
-    chain.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), end.clone().sub(start).normalize());
-    altar.add(chain);
+  // The photo in the front window, the words in the back one, in the same brass frame
+  const discGeo = new THREE.CircleGeometry(PHOTO_RADIUS + 0.004, 64);
+  const bevelGeo = windowBevel(64);
+  const windowGeo = windowRing(12, 72);
+  for (const [turn, material] of [[0, matPhoto], [Math.PI, matWords]] as const) {
+    const face = new THREE.Group();
+    face.rotation.y = turn;
+    const bevel = new THREE.Mesh(bevelGeo, matNarra);
+    bevel.position.y = SHADE_Y;
+    const disc = new THREE.Mesh(discGeo, material);
+    disc.position.set(0, PHOTO_Y, PHOTO_Z);
+    const edge = new THREE.Mesh(windowGeo, matBrass);
+    edge.position.y = SHADE_Y;
+    face.add(bevel, disc, edge);
+    altar.add(face);
   }
 
-  // Round medallion portrait
-  const portraitGroup = new THREE.Group();
-  portraitGroup.position.set(0, 0.02, 0);
-  const radius = 0.56;
-  const bezel = new THREE.Mesh(new THREE.TorusGeometry(radius + 0.035, 0.048, 12, 36), matBrass);
-  const backDisc = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.03, radius + 0.03, 0.06, 36), matDarkWood);
-  backDisc.rotation.x = Math.PI / 2;
-  const photoMesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 36), matPhoto);
-  photoMesh.position.z = 0.034;
-  const photoBackMesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 36), matPhotoBack);
-  photoBackMesh.rotation.y = Math.PI;
-  photoBackMesh.position.z = -0.034;
-  portraitGroup.add(bezel, backDisc, photoMesh, photoBackMesh);
-  altar.add(portraitGroup);
-
-  // Circling sampaguita blossoms around the altar tray
-  const sampRing = new THREE.Group();
-  sampRing.position.y = -0.75;
-  const sampCount = 12;
-  for (let i = 0; i < sampCount; i++) {
-    const a = (i / sampCount) * Math.PI * 2;
-    const x = Math.cos(a) * 0.76;
-    const z = Math.sin(a) * 0.76;
-    const bl = new THREE.Group();
-    bl.position.set(x, 0.03, z);
+  // Sampaguita resting on the ledge, against the foot of the shade
+  const flowers: Flower[] = [];
+  const makeFlower = (slot: number, falling: boolean): Flower => {
+    const group = new THREE.Group();
     for (let k = 0; k < 5; k++) {
       const ka = (k / 5) * Math.PI * 2;
       const p = new THREE.Mesh(petalGeo, matPetal);
-      p.scale.set(1.2, 0.5, 0.85);
-      p.position.set(Math.cos(ka) * 0.035, 0, Math.sin(ka) * 0.035);
-      bl.add(p);
+      p.scale.set(1.25, 0.5, 0.85);
+      p.position.set(Math.cos(ka) * 0.036, 0, Math.sin(ka) * 0.036);
+      p.rotation.y = -ka;
+      group.add(p);
     }
-    bl.add(new THREE.Mesh(centerGeo, matCenter));
-    if (i % 2 === 0) {
+    group.add(new THREE.Mesh(centerGeo, matCenter));
+    if (slot % 2 === 0) {
       const lf = new THREE.Mesh(smallLeafGeo, matSmallLeaf);
       lf.scale.set(1.4, 0.25, 0.65);
-      lf.position.set(Math.cos(a + 0.2) * 0.06, -0.01, Math.sin(a + 0.2) * 0.06);
-      bl.add(lf);
+      lf.position.set(0.06, -0.012, 0.02);
+      group.add(lf);
     }
-    sampRing.add(bl);
-  }
-  altar.add(sampRing);
-
-  // Two guardian fireflies hovering gently beside the portrait medallion
-  const guardianL = buildFireflyBody('#F4F688', 0.29);
-  guardianL.group.position.set(-0.7, -0.36, 0.32);
-  guardianL.group.rotation.y = 0.65;
-  const guardianR = buildFireflyBody('#FDE278', 0.29);
-  guardianR.group.position.set(0.7, -0.36, 0.32);
-  guardianR.group.rotation.y = -0.65;
-  const guardianTailBright = new THREE.Color('#FFFEE4');
-  const guardianTailDim = new THREE.Color('#C4B85A');
-  altar.add(guardianL.group, guardianR.group);
+    group.scale.setScalar(0.001);
+    altar.add(group);
+    const flower = { group, slot, falling, age: 0 };
+    flowers.push(flower);
+    return flower;
+  };
+  const slotAngle = (slot: number) => (slot / FLOWER_SLOTS) * Math.PI * 2;
+  /** The free place nearest to `angle` around the ledge, or the nearest of all when it is full. */
+  const placeNear = (angle: number, scatter: boolean): number => {
+    const far = (slot: number) => Math.abs(Math.atan2(Math.sin(slotAngle(slot) - angle), Math.cos(slotAngle(slot) - angle)));
+    const taken = new Set(flowers.map((f) => f.slot));
+    const slots = Array.from({ length: FLOWER_SLOTS }, (_, slot) => slot).sort((a, b) => far(a) - far(b) || a - b);
+    const free = slots.filter((slot) => !taken.has(slot));
+    // Not all in a row: every other place first.
+    return (scatter ? free.find((slot) => slot % 2 === 1) : undefined) ?? free[0] ?? slots[0]!;
+  };
+  const dropFlower = (flower: Flower) => {
+    altar.remove(flower.group);
+    flowers.splice(flowers.indexOf(flower), 1);
+  };
 
   // Dangling carved wood nameplate + brass tassel
   const plaque = new THREE.Group();
@@ -1289,20 +934,63 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   plaque.add(board, tassel);
   altar.add(plaque);
 
-  // Sculpted translucent capiz bell-shade that glides smoothly UPWARD along the rope
   const shade = new THREE.Group();
-  const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 1.06, 0.38, 24), matDarkWood);
+  const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 1.06, 0.38, 40), matDarkWood);
   dome.position.y = 0.98;
-  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(1.04, 1.04, 1.56, 28, 1, true), matCapizCyl);
-  cyl.position.y = 0.02;
-  const botRing = new THREE.Mesh(new THREE.TorusGeometry(1.04, 0.042, 8, 32), matDarkWood);
+  const cyl = new THREE.Mesh(shadeWithWindows(), matCapizCyl);
+  cyl.position.y = SHADE_Y;
+  const botRing = new THREE.Mesh(new THREE.TorusGeometry(1.04, 0.042, 8, 48), matDarkWood);
   botRing.rotation.x = Math.PI / 2;
   botRing.position.y = -0.76;
-  const goldBand = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.02, 8, 32), matBrass);
+  const goldBand = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.02, 8, 48), matBrass);
   goldBand.rotation.x = Math.PI / 2;
   goldBand.position.y = 0.78;
   shade.add(dome, cyl, botRing, goldBand);
   altar.add(shade);
+
+  // The light it gives to the air around it
+  const halo = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: haloTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+  );
+  halo.scale.set(6.4, 6.4, 1);
+  halo.position.set(0, 0, -1.3);
+  scene.add(halo);
+
+  // The fireflies that come to wake it: each from its own corner of the dusk, in under the eaves
+  const comers = Array.from({ length: COMERS }, (_, i) => {
+    const rig = buildFireflyBody(i % 2 ? '#FCE076' : '#EDF682', 0.6);
+    rig.group.visible = false;
+    scene.add(rig.group);
+    const side = i % 2 ? 1 : -1;
+    return { rig, from: new THREE.Vector3(side * (2.6 + i * 0.35), 1.5 - i * 0.75, 0.4 + (i % 3) * 0.7), side };
+  });
+  const visitors: Visitor[] = [];
+  /** Where a firefly is on its way in, `k` 0 to 1: a loose curve that ends at the edge of the shade. */
+  const wayIn = (from: THREE.Vector3, side: number, k: number, out: THREE.Vector3): THREE.Vector3 => {
+    const e = smooth(0, 1, k);
+    const end = [side * 1.0, 0.72, 0.52] as const;
+    const loop = Math.sin(e * Math.PI);
+    return out.set(
+      from.x + (end[0] - from.x) * e + loop * side * 0.45 + Math.sin(k * 11) * 0.09 * (1 - e),
+      from.y + (end[1] - from.y) * e + loop * 0.35 + Math.cos(k * 13) * 0.08 * (1 - e),
+      from.z + (end[2] - from.z) * e + loop * 0.5,
+    );
+  };
+  const spotNow = new THREE.Vector3();
+  const spotSoon = new THREE.Vector3();
+  const flyIn = (rig: Visitor['rig'], from: THREE.Vector3, side: number, k: number, time: number) => {
+    wayIn(from, side, k, spotNow);
+    wayIn(from, side, Math.min(1, k + 0.03), spotSoon);
+    rig.group.position.copy(spotNow);
+    rig.group.rotation.y = Math.atan2(spotSoon.x - spotNow.x, spotSoon.z - spotNow.z);
+    const flap = Math.sin(time * 46 + side) * 0.6;
+    rig.wingL.rotation.z = 0.2 + flap;
+    rig.wingR.rotation.z = -0.2 - flap;
+    // Out of the dark, and in behind the paper.
+    const seen = smooth(0, 0.18, k) * (1 - smooth(0.88, 1, k));
+    rig.group.scale.setScalar(0.4 + 0.6 * seen);
+    rig.glow.material.opacity = 0.95 * seen;
+  };
 
   // Realistic 3D drifting bioluminescent fireflies (delicate insect silhouette + fluttering wings + crisp tail glow + soft flight wake)
   const fireflyTotal = Math.min(28, (highQuality ? 18 : 11) + Math.min(10, Math.floor(lightsCount / 15)));
@@ -1382,23 +1070,46 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   const bursts: BurstParticle[] = [];
   let flareBoost = 0;
   let sampPulse = 0;
+  /** Flowers whose arrival has been shown. */
+  let settledFlowers = 0;
+  let innerCount = 3;
+  let lastWake = 0;
+  let swayAge = 0;
   let disposed = false;
 
+  let lastSpin = 0;
   const spawnBurst = (kind: 'firefly' | 'sampaguita' | 'favourite', reducedMotion: boolean) => {
-    if (kind === 'firefly') flareBoost = 3.2;
-    if (kind === 'sampaguita') sampPulse = 1.2;
-    if (kind === 'favourite') flareBoost = Math.max(flareBoost, 2.0);
-    const tex = kind === 'sampaguita' ? sampGlowTex : kind === 'favourite' ? favGlowTex : fireflyGlowTex;
-    const count = reducedMotion ? 6 : 16;
+    if (kind === 'sampaguita') {
+      sampPulse = 1.2;
+      // The count may have come first and put it there already: let that one fall instead.
+      const early = flowers.find((f) => !f.falling && f.age < 0.8 && f === flowers[flowers.length - 1] && settledFlowers < flowers.length);
+      // To the left or the right of the window, never down across the pet's face.
+      const beside = flowers.length % 2 ? 0.95 : -0.95;
+      const flower = early ?? makeFlower(0, true);
+      flower.slot = -1;
+      flower.slot = placeNear(Math.PI / 2 - CLOSEUP_YAW + lastSpin + beside, false);
+      flower.falling = !reducedMotion;
+      flower.age = 0;
+      settledFlowers = flowers.length;
+      return;
+    }
+    if (kind === 'firefly' && !reducedMotion) {
+      // One more firefly, from where the visitor stands. The lantern flares when it is in.
+      const rig = buildFireflyBody('#F6F48A', 0.66);
+      const side = visitors.length % 2 ? -1 : 1;
+      scene.add(rig.group);
+      visitors.push({ rig, from: new THREE.Vector3(side * 1.1, -1.9, 3.1), side, age: 0 });
+      return;
+    }
+    flareBoost = 2;
+    sparks(kind, reducedMotion ? 6 : 16);
+  };
+
+  const sparks = (kind: 'firefly' | 'favourite', count: number) => {
+    const tex = kind === 'favourite' ? favGlowTex : fireflyGlowTex;
     for (let i = 0; i < count; i++) {
       const color =
-        kind === 'sampaguita'
-          ? '#FFFDF7'
-          : kind === 'favourite'
-            ? '#F6B16A'
-            : i % 2 === 0
-              ? '#F1F686'
-              : '#FFE37A';
+        kind === 'favourite' ? '#F6B16A' : i % 2 === 0 ? '#F1F686' : '#FFE37A';
       const sp = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: tex,
@@ -1408,10 +1119,10 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
           depthWrite: false,
         }),
       );
-      const a = (i / count) * Math.PI * 2 + Math.random() * 0.3;
-      const spread = kind === 'sampaguita' ? 0.75 : 0.35;
-      sp.position.set(Math.cos(a) * spread, kind === 'sampaguita' ? -0.68 : -0.1, Math.sin(a) * spread + 0.15);
-      const s = kind === 'sampaguita' ? 0.22 : kind === 'favourite' ? 0.2 : 0.17 + (i % 3) * 0.025;
+      // From around the shade, but not in front of the photo.
+      const a = Math.PI / 2 + 0.75 + ((i + Math.random() * 0.6) / count) * (Math.PI * 2 - 1.5);
+      sp.position.set(Math.cos(a) * 1.12, -0.55, Math.sin(a) * 1.12);
+      const s = kind === 'favourite' ? 0.2 : 0.17 + (i % 3) * 0.025;
       sp.scale.set(s, s, 1);
       scene.add(sp);
       bursts.push({
@@ -1464,16 +1175,39 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     activeSubtitle = nextSub;
     drawPlaqueCanvas(plaqueCanvas, activeName, activeSubtitle);
     plaqueTex.needsUpdate = true;
+    if (written.name !== activeName) updateBack({ ...written, name: activeName });
   };
+  const updateBack = (next: LanternBack) => {
+    if (written === next) return;
+    written = next;
+    drawBack(wordsCanvas, written);
+    wordsTex.needsUpdate = true;
+  };
+
+  const setOfferings = (lights: number, sampaguita: number) => {
+    // A few always live here; more for a lantern that many have lit.
+    innerCount = Math.min(INNER_LIGHTS, 3 + Math.floor(Math.log2(1 + Math.max(0, lights))));
+    const total = Math.min(FLOWER_SLOTS, Math.max(0, sampaguita));
+    while (flowers.length > total) dropFlower(flowers[flowers.length - 1]!);
+    const more = total - flowers.length;
+    for (let i = 0; i < more; i++) makeFlower(placeNear(Math.PI / 2, true), false);
+    // A single new one may be the visitor's own, about to be shown falling.
+    settledFlowers = more === 1 ? total - 1 : total;
+  };
+  setOfferings(lightsCount, sampaguitaCount);
+
 
   const portraitPromise = updatePortrait(photoUrl, fallbackPortraitUrl, photoSource);
   const fontsPromise = Promise.allSettled([
     document.fonts.load('600 48px "Fraunces Variable"'),
+    document.fonts.load('italic 500 48px "Fraunces Variable"'),
     document.fonts.load('600 20px "Plus Jakarta Sans Variable"'),
   ]).then(() => {
     if (disposed) return;
     drawPlaqueCanvas(plaqueCanvas, activeName, activeSubtitle);
     plaqueTex.needsUpdate = true;
+    drawBack(wordsCanvas, written);
+    wordsTex.needsUpdate = true;
   });
 
   const ready = Promise.all([portraitPromise, fontsPromise]).then(() => undefined);
@@ -1486,7 +1220,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   const applyCameraProjection = () => {
     camera.aspect = viewW / viewH;
     const offsetX = viewOffsetX !== 0 ? viewW * viewOffsetX : 0;
-    const offsetY = currentSafeInsets ? (currentSafeInsets.bottom - currentSafeInsets.top) * 0.5 : 0;
+    const offsetY = currentSafeInsets ? closeupOffsetY(currentSafeInsets) : 0;
     if (Math.abs(offsetX) > 0.01 || Math.abs(offsetY) > 0.01) {
       camera.setViewOffset(viewW, viewH, offsetX, offsetY, viewW, viewH);
     } else {
@@ -1516,7 +1250,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     }
   };
 
-  const renderFrame = ({ openProgress, time, dt, orbitYaw, orbitPitch, zoom = 1, calm }: RisingBellFrameState) => {
+  const renderFrame = ({ wake, spin = 0, time, dt, orbitYaw, orbitPitch, zoom = 1, calm }: RisingBellFrameState) => {
     if (disposed) return;
 
     // Smoothly ease safe-area insets (e.g., when the bottom drawer slides open/closed)
@@ -1532,93 +1266,110 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
       }
     }
 
-    const p = easeOutCubic(Math.max(0, Math.min(1, openProgress)));
+    const raw = Math.max(0, Math.min(1, wake));
+    const rising = raw >= lastWake;
+    if (raw === 0) swayAge = 0;
+    else swayAge += dt;
+    lastWake = raw;
+    lastSpin = spin;
+    // The light grows with each firefly that comes in, and is steady at the end.
+    let come = 0;
+    for (let i = 0; i < COMERS; i++) come += smooth(arrivalOf(i) - 0.03, arrivalOf(i) + 0.15, raw) / COMERS;
+    const p = smooth(0, 0.5, raw) * 0.22 + come * 0.78;
 
-    flareBoost = Math.max(0, flareBoost - dt * 2.2);
-    sampPulse = Math.max(0, sampPulse - dt * 1.4);
-    innerLight.intensity = 0.65 + p * 2.6 + (calm ? 0 : Math.sin(time * 3.0) * 0.15) + flareBoost;
-    matPetal.emissiveIntensity = 0.16 + sampPulse * 0.45;
+    flareBoost = Math.max(0, flareBoost - dt * (0.35 + flareBoost * 0.8));
+    sampPulse = Math.max(0, sampPulse - dt * 0.6);
+    const breath = calm ? 0 : Math.sin(time * 1.6) * 0.03 * p;
+    innerLight.intensity = 0.65 + p * 2.4 + flareBoost * 0.9;
+    trunkFill.intensity = 2.3 + p * 0.8 + flareBoost * 0.5;
+    matCapizCyl.emissiveIntensity = 0.16 + p * (0.98 + breath) + flareBoost * 0.35;
+    matPetal.emissiveIntensity = 0.16 + p * 0.12 + sampPulse * 0.45;
+    paper.uWake.value = p;
+    halo.material.opacity = p * (0.42 + breath) + flareBoost * 0.14;
+    // The photo and the words are lit by the same light.
+    const lit = 0.8 + 0.2 * p;
+    matPhoto.color.setRGB(lit, lit * (0.985 - 0.02 * (1 - p)), lit * (0.95 - 0.05 * (1 - p)));
+    matWords.color.setRGB(lit, lit * 0.985, lit * (0.96 - 0.04 * (1 - p)));
 
-    // Rising capiz bell-shade vertical glide + gentle canopy tuck
-    shade.position.y = p * 1.48;
-    shade.scale.set(1, THREE.MathUtils.lerp(1, 0.72, p), 1);
+    paper.uFireflies.value.forEach((light, i) => {
+      const t = calm ? i * 2.1 : time * (0.24 + (i % 3) * 0.07) * (i % 2 ? 1 : -1) + i * 2.1;
+      const y = SHADE_Y + 0.42 * Math.sin((calm ? 0 : time) * (0.31 + (i % 4) * 0.06) + i * 1.9);
+      const here = i < innerCount ? smooth(arrivalOf(Math.min(i, COMERS - 1)), Math.min(1, arrivalOf(Math.min(i, COMERS - 1)) + 0.12), raw) : 0;
+      const pulse = calm ? 0.8 : fireflyFlash(time, 0.2 + (i % 4) * 0.03, i * 0.23, 0.7);
+      light.set(Math.sin(t) * 0.96, y, Math.cos(t) * 0.96, here * (0.35 + 0.75 * pulse));
+    });
+
+    comers.forEach(({ rig, from, side }, i) => {
+      const k = 1 + (raw - arrivalOf(i)) / 0.34;
+      rig.group.visible = !calm && rising && k > 0 && k < 1;
+      if (rig.group.visible) flyIn(rig, from, side, k, time);
+    });
+    for (let i = visitors.length - 1; i >= 0; i--) {
+      const v = visitors[i]!;
+      v.age += dt;
+      if (v.age < VISIT_SECONDS) {
+        flyIn(v.rig, v.from, v.side, v.age / VISIT_SECONDS, time);
+        continue;
+      }
+      scene.remove(v.rig.group);
+      v.rig.glow.material.dispose();
+      visitors.splice(i, 1);
+      flareBoost = 2;
+      sparks('firefly', 9);
+    }
+
+    for (let i = flowers.length - 1; i >= 0; i--) {
+      const f = flowers[i]!;
+      if (!flowers.includes(f)) continue;
+      f.age += dt;
+      const angle = slotAngle(f.slot);
+      const fall = f.falling ? Math.min(1, f.age / FALL_SECONDS) : 1;
+      // Drifts from side to side like a flower does, less and less, and settles.
+      const above = Math.pow(1 - fall, 1.4) * 2.6;
+      const drift = Math.sin(fall * 9) * 0.22 * (1 - fall);
+      const out = 1.13 + (1 - fall) * 0.35;
+      f.group.position.set(Math.cos(angle) * out - Math.sin(angle) * drift, LEDGE_Y + 0.034 + above, Math.sin(angle) * out + Math.cos(angle) * drift);
+      f.group.rotation.set(Math.sin(fall * 8) * 0.7 * (1 - fall), f.slot * 1.7 + fall * 3, Math.cos(fall * 7) * 0.6 * (1 - fall));
+      f.group.scale.setScalar(f.falling || calm ? 1.5 : 1.5 * smooth(0, 0.6, hangStill ? Math.min(f.age, raw * 2) : 1));
+      if (f.falling && fall === 1) {
+        f.falling = false;
+        f.age = 1;
+        const under = flowers.find((other) => other !== f && other.slot === f.slot);
+        if (under) dropFlower(under);
+      }
+    }
+
+    // Before it wakes it hangs still, like the park's lantern it fades from and into.
+    const liveliness = hangStill ? p : 1;
+    swing.rotation.y = spin + (calm ? 0 : Math.sin(time * 0.5) * 0.045 * liveliness);
 
     if (!calm) {
-      foliage.rotation.z = Math.sin(time * 1.1) * 0.012;
-      swing.rotation.z = Math.sin(time * 0.9) * 0.02;
-      plaque.rotation.z = Math.sin(time * 1.3 + 0.5) * 0.035;
-
-      // Animate the two hovering guardian fireflies beside the portrait
-      const glPulse = 0.56 + 0.44 * fireflyFlash(time, 0.28, 0.12, 0.58);
-      const grPulse = 0.56 + 0.44 * fireflyFlash(time, 0.28, 0.62, 0.58);
-      guardianL.group.position.set(
-        -0.7 + Math.sin(time * 1.7) * 0.045,
-        -0.36 + Math.sin(time * 2.2) * 0.065,
-        0.32 + Math.cos(time * 1.5) * 0.035,
-      );
-      guardianL.group.rotation.y = 0.65 + Math.sin(time * 1.1) * 0.22;
-      const flapL = Math.sin(time * 44) * 0.55;
-      guardianL.wingL.rotation.z = 0.22 + flapL;
-      guardianL.wingR.rotation.z = -0.22 - flapL;
-      guardianL.glow.scale.setScalar(0.2 + 0.14 * glPulse);
-      guardianL.glow.material.opacity = 0.58 + 0.42 * glPulse;
-      guardianL.tailMat.color.copy(guardianTailDim).lerp(guardianTailBright, glPulse);
-
-      guardianR.group.position.set(
-        0.7 + Math.cos(time * 1.6) * 0.045,
-        -0.36 + Math.cos(time * 2.1) * 0.065,
-        0.32 + Math.sin(time * 1.4) * 0.035,
-      );
-      guardianR.group.rotation.y = -0.65 + Math.cos(time * 1.05) * 0.22;
-      const flapR = Math.sin(time * 46 + 1.4) * 0.55;
-      guardianR.wingL.rotation.z = 0.22 + flapR;
-      guardianR.wingR.rotation.z = -0.22 - flapR;
-      guardianR.glow.scale.setScalar(0.2 + 0.14 * grPulse);
-      guardianR.glow.material.opacity = 0.58 + 0.42 * grPulse;
-      guardianR.tailMat.color.copy(guardianTailDim).lerp(guardianTailBright, grPulse);
+      foliage.rotation.z = Math.sin(time * 1.1) * 0.004;
+      // The visitor's step and the breeze: a wider swing at first that dies down.
+      const step = hangStill ? Math.sin(swayAge * 2.4) * 0.045 * Math.exp(-swayAge * 0.75) : 0;
+      swing.rotation.z = Math.sin(time * 0.9) * 0.012 * liveliness + step * smooth(0, 0.12, raw);
+      plaque.rotation.z = Math.sin(time * 1.3 + 0.5) * 0.035 * liveliness;
     } else {
       foliage.rotation.z = 0;
       swing.rotation.z = 0;
       plaque.rotation.z = 0;
-      guardianL.group.position.set(-0.7, -0.36, 0.32);
-      guardianR.group.position.set(0.7, -0.36, 0.32);
-      guardianL.wingL.rotation.z = 0.28;
-      guardianL.wingR.rotation.z = -0.28;
-      guardianR.wingL.rotation.z = 0.28;
-      guardianR.wingR.rotation.z = -0.28;
-      guardianL.glow.scale.setScalar(0.29);
-      guardianR.glow.scale.setScalar(0.29);
-      guardianL.glow.material.opacity = 0.9;
-      guardianR.glow.material.opacity = 0.9;
-      guardianL.tailMat.color.copy(guardianTailBright);
-      guardianR.tailMat.color.copy(guardianTailBright);
     }
 
     let dist: number;
     if (currentSafeInsets) {
-      // Fit the full 3.92-unit lantern height (capiz dome -> carved nameplate -> brass tassel)
-      // and 2.75-unit horizontal width cleanly inside the unobstructed safe band between UI overlays.
-      const pad = 18;
-      const safeH = Math.max(viewH * 0.38, viewH - currentSafeInsets.top - currentSafeInsets.bottom - pad);
-      const safeFrac = Math.min(1, safeH / viewH);
-      const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
-      const distVertical = 3.92 / (2 * tanHalfFov * safeFrac);
-      const distHorizontal = 2.75 / (2 * tanHalfFov * Math.max(0.35, camera.aspect) * 0.88);
-      const openDist = Math.max(5.4, distVertical, distHorizontal) * distanceScale;
-      dist = THREE.MathUtils.lerp(openDist * 1.12, openDist, p);
+      // The whole lantern, inside the unobstructed band between the UI overlays.
+      dist = closeupDistance(viewW, viewH, currentSafeInsets, distanceScale);
     } else {
       const aspectPad = Math.max(1, 1.32 / Math.max(0.85, camera.aspect));
-      dist = THREE.MathUtils.lerp(6.25, 5.28, p) * aspectPad * distanceScale;
+      dist = (5.5 - 0.3 * p) * aspectPad * distanceScale;
     }
     dist = Math.max(2.3, dist / Math.max(0.42, zoom));
-    const baseY = THREE.MathUtils.lerp(lookAtY + 0.16, lookAtY, p);
-    const swayYaw = orbitYaw + (calm ? 0 : Math.sin(time * 0.45) * 0.03);
-    camera.position.set(
-      Math.sin(swayYaw) * Math.cos(orbitPitch) * dist,
-      baseY + Math.sin(orbitPitch) * dist,
-      Math.cos(swayYaw) * Math.cos(orbitPitch) * dist,
-    );
-    camera.lookAt(0, lookAtY, 0);
+    const swayYaw = orbitYaw + (calm ? 0 : Math.sin(time * 0.45) * 0.02 * liveliness);
+    // Zooming in goes to the photo, not to the middle of the lantern.
+    const lookY = lookAtY + (PHOTO_Y - lookAtY) * smooth(1, 1.6, zoom);
+    const pose = closeupPose(dist, swayYaw, orbitPitch, lookY);
+    camera.position.set(...pose.position);
+    camera.lookAt(...pose.target);
 
     for (const g of distantGlows) {
       if (!calm) {
@@ -1713,10 +1464,30 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     renderer.render(scene, camera);
   };
 
+  let warming: Promise<void> | null = null;
+  const warmUp = () => {
+    warming ??= (async () => {
+      await renderer.compileAsync(scene, camera).catch(() => undefined);
+      // One a frame, so that whatever else is moving keeps moving.
+      for (const tex of [skyTex, bark.map, bark.normalMap, woodTex, darkWoodTex, capizCylTex, leafShadowTex, wordsTex, fireflyGlowTex]) {
+        if (disposed) return;
+        renderer.initTexture(tex);
+        await new Promise(requestAnimationFrame);
+      }
+    })();
+    return warming;
+  };
+
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     portraitLoadSeq += 1;
+    // three.js keeps checking on materials it is still compiling, so they must outlive that.
+    if (warming) void warming.then(free);
+    else free();
+  };
+
+  const free = () => {
 
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
@@ -1733,14 +1504,15 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     materials.forEach((m) => m.dispose());
     for (const tex of [
       skyTex,
-      barkTex,
-      foliageTex,
+      bark.map,
+      bark.normalMap,
       woodTex,
       darkWoodTex,
       capizCylTex,
-      portraitBackTex,
+      leafShadowTex,
+      wordsTex,
       fireflyGlowTex,
-      sampGlowTex,
+      haloTex,
       favGlowTex,
       portraitTex,
       plaqueTex,
@@ -1752,11 +1524,14 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
 
   return {
     ready,
+    warmUp,
     resize,
     setSafeInsets,
     renderFrame,
     updatePortrait,
     updatePlaque,
+    updateBack,
+    setOfferings,
     spawnBurst,
     dispose,
   };

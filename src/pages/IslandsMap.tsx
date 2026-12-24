@@ -37,7 +37,7 @@ const HORIZON_SHIMMER: readonly [x: number, y: number, w: number, opacity: numbe
 ];
 
 const LAT_LINES = [220, 328, 436, 544, 652, 760];
-const LON_LINES = [140, 260, 380, 500, 620, 740, 860];
+const LON_LINES = [-220, -100, 20, 140, 260, 380, 500, 620, 740, 860, 980];
 
 /** Where the callout points for each island-layout park: a central island of the group. */
 const PARK_LEAD: Record<string, string> = { luzon: 'luzon', visayas: 'cebu', mindanao: 'mindanao' };
@@ -47,7 +47,7 @@ const ZOOMS = [1, 1.6, 2.5];
 const FIT = { minX: 220, maxX: 780, minY: 66, maxY: 754 };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
-export function IslandsMap({ layout }: { layout: ParkLayout }) {
+export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highlight?: string | null }) {
   const { t, lang } = useT();
   const navigate = useNavigate();
   const coarse = useCoarsePointer();
@@ -87,7 +87,8 @@ export function IslandsMap({ layout }: { layout: ParkLayout }) {
   };
   const choose = (id: string) => setSelected(leadOf(id));
 
-  const island = ISLAND_SHAPES.find((item) => item.id === leadOf(selected)) ?? ISLAND_SHAPES[0]!;
+  const activeId = highlight ?? selected;
+  const island = ISLAND_SHAPES.find((item) => item.id === leadOf(activeId)) ?? ISLAND_SHAPES[0]!;
   // Each island opens its province's park, or its island group's park in the island layout.
   const parkCode = parkIn(layout, island.park);
   const park = parkName(parkCode)!;
@@ -105,8 +106,12 @@ export function IslandsMap({ layout }: { layout: ParkLayout }) {
   const scale = base * ZOOMS[zoom]!;
   const halfW = size.w / (2 * scale);
   const halfH = size.h / (2 * scale);
-  const home = { x: 498, y: 414 };
-  const cx = clamp(center?.x ?? home.x, FIT.minX + 60, FIT.maxX - 60);
+  // On desktop full-bleed hero, frame the archipelago between center and right (~64% across)
+  // to balance the floating intro column on the left.
+  const desktopShift = size.w >= 900 && zoom === 0 ? Math.min(halfW * 0.28, 250) : 0;
+  const home = { x: 498 - desktopShift, y: 414 };
+  const minCx = Math.min(FIT.minX + 60, home.x);
+  const cx = clamp(center?.x ?? home.x, minCx, FIT.maxX - 60);
   const cy = clamp(center?.y ?? home.y, FIT.minY + 80, FIT.maxY - 50);
   const left = cx - halfW;
   const top = cy - halfH;
@@ -118,8 +123,9 @@ export function IslandsMap({ layout }: { layout: ParkLayout }) {
   const anchorScreenX = (island.anchorX - left) * scale;
   const anchorScreenY = (island.anchorY - top) * scale;
   const bottomReserve = size.h < 420 ? 52 : 64;
-  const pillTop = clamp(anchorScreenY - 22, 12, Math.max(12, size.h - 44 - bottomReserve));
-  const rightReserve = pillTop < 184 ? 76 : 12;
+  const topReserve = size.w >= 900 ? 84 : 12;
+  const pillTop = clamp(anchorScreenY - 22, topReserve, Math.max(topReserve, size.h - 44 - bottomReserve));
+  const rightReserve = pillTop < 256 ? 76 : 12;
   const maxPillLeft = Math.max(12, size.w - pillWidth - rightReserve);
   const ringGap = island.r * scale + 14;
   const preferRight = island.align === 'right';

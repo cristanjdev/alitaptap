@@ -15,12 +15,18 @@ export type SignInStage = 'sign-in' | 'register' | 'forgot' | 'code';
 export function SignInForm({
   initialStage = 'sign-in',
   verifyLabel,
+  registerSubmitLabel,
+  showModeTabs = false,
   onSignedIn,
   onStageChange,
 }: {
   initialStage?: Exclude<SignInStage, 'code'>;
   /** The button that signs in, when signing in also does something else, such as saving. */
   verifyLabel?: string;
+  /** Optional custom submit label while creating an account (e.g. "Create account & save"). */
+  registerSubmitLabel?: string;
+  /** Show a top segmented switcher between Create account and Sign in. */
+  showModeTabs?: boolean;
   onSignedIn: (email: string) => void;
   onStageChange?: (stage: SignInStage) => void;
 }) {
@@ -155,9 +161,39 @@ export function SignInForm({
   // Mark only the field the message is about; a refused sign-in could be either.
   const emailWrong = error === t('signIn.errors.bad_email') || error === t('signIn.errors.bad_password');
   const passwordWrong = error !== '' && error !== t('signIn.errors.bad_email');
+  const passwordLongEnough = password.length >= 8;
+  const showTabsNow = showModeTabs && (stage === 'register' || stage === 'sign-in');
 
   return (
     <div className="signin">
+      {showTabsNow && (
+        <div className="signin-mode-tabs" role="tablist" aria-label={t('signIn.title')}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={stage === 'register'}
+            className={stage === 'register' ? 'signin-mode-tab is-active' : 'signin-mode-tab'}
+            disabled={busy}
+            onClick={() => {
+              if (stage !== 'register') switchTo('register');
+            }}
+          >
+            {t('signIn.submit.register')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={stage === 'sign-in'}
+            className={stage === 'sign-in' ? 'signin-mode-tab is-active' : 'signin-mode-tab'}
+            disabled={busy}
+            onClick={() => {
+              if (stage !== 'sign-in') switchTo('sign-in');
+            }}
+          >
+            {t('signIn.title')}
+          </button>
+        </div>
+      )}
       {stage !== 'code' ? (
         <form key={stage} className={stageClass} onSubmit={onDetails} noValidate>
           <div className="signin-field">
@@ -183,10 +219,19 @@ export function SignInForm({
               <label className="field-label" htmlFor={passwordId}>
                 {stage === 'forgot' ? t('signIn.newPassword') : t('signIn.password')}
               </label>
-              {stage === 'sign-in' && (
+              {stage === 'sign-in' ? (
                 <button type="button" className="signin-text-btn" disabled={busy} onClick={() => switchTo('forgot')}>
                   {t('signIn.forgot')}
                 </button>
+              ) : (
+                <span className={passwordLongEnough ? 'signin-rule is-met' : 'signin-rule'} aria-live="polite">
+                  {passwordLongEnough && (
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  )}
+                  {t('signIn.minCharsShort')}
+                </span>
               )}
             </div>
             <div className="signin-password">
@@ -213,14 +258,18 @@ export function SignInForm({
           <button type="submit" className="btn btn-dark btn-lg signin-submit" disabled={busy || !email.trim() || !password}>
             {stage === 'sign-in'
               ? busy ? t('signIn.verifying') : verifyLabel ?? t('signIn.verify')
-              : busy ? t('signIn.sending') : t(`signIn.submit.${stage}`)}
+              : stage === 'register'
+                ? busy ? t('signIn.sending') : registerSubmitLabel ?? t('signIn.submit.register')
+                : busy ? t('signIn.sending') : t('signIn.submit.forgot')}
           </button>
-          <p className="signin-switch">
-            {stage === 'sign-in' ? t('signIn.newHere') : stage === 'register' ? t('signIn.haveAccount') : t('signIn.remembered')}{' '}
-            <button type="button" className="signin-text-btn is-link" disabled={busy} onClick={() => switchTo(stage === 'sign-in' ? 'register' : 'sign-in')}>
-              {stage === 'sign-in' ? t('signIn.register') : t('signIn.title')}
-            </button>
-          </p>
+          {!showTabsNow && (
+            <p className="signin-switch">
+              {stage === 'sign-in' ? t('signIn.newHere') : stage === 'register' ? t('signIn.haveAccount') : t('signIn.remembered')}{' '}
+              <button type="button" className="signin-text-btn is-link" disabled={busy} onClick={() => switchTo(stage === 'sign-in' ? 'register' : 'sign-in')}>
+                {stage === 'sign-in' ? t('signIn.register') : t('signIn.title')}
+              </button>
+            </p>
+          )}
         </form>
       ) : (
         <form key="code" className={stageClass} onSubmit={onCode} noValidate>

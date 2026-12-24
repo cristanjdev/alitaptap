@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type P
 import { CHARACTERS, type CharacterId } from '../park/characters.ts';
 import { useT } from '../i18n.ts';
 import { useReducedMotion } from '../lib/hooks.ts';
+import type { Quality } from '../park/quality.ts';
 import type { TurntableSpinState } from './CharacterTurntable.tsx';
 import { Icon } from './Icon.tsx';
 
@@ -86,11 +87,13 @@ function makeInitialSpins(): Record<CharacterId, TurntableSpinState> {
 
 export function CharacterPicker({
   value,
+  quality,
   onChange,
   onClose,
   state = 'open',
 }: {
   value: CharacterId;
+  quality: Quality;
   onChange: (next: CharacterId) => void;
   onClose: () => void;
   state?: 'open' | 'closing';
@@ -181,6 +184,7 @@ export function CharacterPicker({
             spinRef={spinRef}
             activeId={value}
             hoveredId={hoveredId}
+            quality={quality}
             reducedMotion={reducedMotion}
             onFallback={() => setFallback(true)}
           />

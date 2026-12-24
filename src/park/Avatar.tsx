@@ -1,40 +1,198 @@
 import { useFrame } from '@react-three/fiber';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { loadCharacterGlbRig, type CharacterFrameState, type CharacterRig } from './character-loader.ts';
 import type { CharacterId } from './characters.ts';
 import type { ParkController } from './controller.ts';
 import { BENCH_SEAT_HEIGHT } from './layout.ts';
 import { capizTexture, glowTexture } from './textures.ts';
 
+export type { CharacterFrameState, CharacterRig };
+
 /**
- * Third-person park avatars: 5 matte paper-craft Filipino dusk characters built procedurally
- * in Three.js, facing -z so rotation.y matches `player.facing`. Visitors can switch between
- * all 5 live inside any 3D park.
+ * Third-person park avatars: 5 stylized Filipino dusk characters built with PBR
+ * `MeshPhysicalMaterial` (velvet fur sheen, woven cloth & rattan bump textures, translucent
+ * iridescent firefly wings, and HDR emissive capiz lanterns), facing -z so rotation.y matches
+ * `player.facing`. Automatically upgrades any character to an external `.glb` model when
+ * configured in `/models/characters/manifest.json`.
  */
 
-interface FrameState {
-  t: number;
-  y: number;
-  vy: number;
-  stride: number;
-  run: number;
-  walkPhase: number;
-  air: number;
-  sit: number;
-  landDip: number;
-  reducedMotion: boolean;
+function makeCanvasTex(size: number, draw: (ctx: CanvasRenderingContext2D, s: number) => void, repeat = 2): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = size;
+  cv.height = size;
+  draw(cv.getContext('2d')!, size);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  return tex;
 }
 
-export interface CharacterRig {
-  root: THREE.Group;
-  shadow: THREE.Mesh;
-  shadowMat: THREE.MeshBasicMaterial;
-  animate: (state: FrameState) => void;
-  dispose: () => void;
+/** Subtle woven cloth / abaca bump texture for cloaks, bandannas, and tunics. */
+function makeWeaveBumpTex(): THREE.CanvasTexture {
+  return makeCanvasTex(128, (ctx, s) => {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 8) {
+      for (let x = 0; x < s; x += 8) {
+        const alt = ((x + y) / 8) % 2 === 0;
+        ctx.fillStyle = alt ? '#A8A8A8' : '#5E5E5E';
+        ctx.fillRect(x + 1, y + 1, 6, 3);
+        ctx.fillStyle = alt ? '#666666' : '#9C9C9C';
+        ctx.fillRect(x + 1, y + 4, 6, 3);
+      }
+    }
+  }, 4);
 }
 
-const lam = (color: string, extra: THREE.MeshLambertMaterialParameters = {}) =>
-  new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
+/** Woven rattan diagonal pattern for the Philippine salakot conical hat. */
+function makeRattanTex(): THREE.CanvasTexture {
+  return makeCanvasTex(128, (ctx, s) => {
+    ctx.fillStyle = '#D7B780';
+    ctx.fillRect(0, 0, s, s);
+    ctx.strokeStyle = '#9D7B47';
+    ctx.lineWidth = 2.5;
+    for (let i = -s; i < s * 2; i += 10) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + s, s);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(i + s, 0);
+      ctx.lineTo(i, s);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255, 244, 214, 0.25)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < s; i += 10) {
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(s, i);
+      ctx.stroke();
+    }
+  }, 3);
+}
+
+/** Delicate golden-veined translucent firefly wing texture for the Diwata Firefly Spirit. */
+function makeWingVeinTex(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 256;
+  cv.height = 256;
+  const ctx = cv.getContext('2d')!;
+  const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 124);
+  grad.addColorStop(0, 'rgba(255, 244, 200, 0.92)');
+  grad.addColorStop(0.55, 'rgba(255, 224, 138, 0.56)');
+  grad.addColorStop(1, 'rgba(244, 198, 92, 0.22)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.strokeStyle = 'rgba(255, 232, 152, 0.82)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(128, 240);
+  ctx.quadraticCurveTo(124, 120, 128, 14);
+  ctx.stroke();
+
+  ctx.lineWidth = 1.8;
+  for (let i = 0; i < 6; i++) {
+    const y = 45 + i * 32;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(128, y);
+      ctx.quadraticCurveTo(128 + s * 46, y - 16, 128 + s * (75 + (i % 2) * 18), y - 28);
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Natural banana-leaf rib texture for Little Tala's tropical leaf hat. */
+function makeLeafHatTex(): THREE.CanvasTexture {
+  return makeCanvasTex(128, (ctx, s) => {
+    ctx.fillStyle = '#4B7855';
+    ctx.fillRect(0, 0, s, s);
+    for (let x = 0; x < s; x += 16) {
+      ctx.fillStyle = x % 32 === 0 ? 'rgba(98, 148, 96, 0.34)' : 'rgba(38, 66, 46, 0.28)';
+      ctx.fillRect(x, 0, 7, s);
+    }
+    ctx.strokeStyle = 'rgba(130, 178, 118, 0.35)';
+    ctx.lineWidth = 1.5;
+    for (let y = 0; y < s; y += 8) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(s, y + 5);
+      ctx.stroke();
+    }
+  }, 2);
+}
+
+const pbr = (color: string, extra: THREE.MeshPhysicalMaterialParameters = {}) =>
+  new THREE.MeshPhysicalMaterial({
+    color,
+    roughness: 0.78,
+    metalness: 0.02,
+    envMapIntensity: 1.0,
+    ...extra,
+  });
+
+const furMat = (color: string, sheenColor = '#FFF3DC') =>
+  pbr(color, {
+    roughness: 0.84,
+    sheen: 0.48,
+    sheenRoughness: 0.72,
+    sheenColor: new THREE.Color(sheenColor),
+  });
+
+const clothMat = (color: string, bumpMap: THREE.Texture, sheenColor = '#FFF5E0') =>
+  pbr(color, {
+    roughness: 0.86,
+    sheen: 0.62,
+    sheenRoughness: 0.78,
+    sheenColor: new THREE.Color(sheenColor),
+    bumpMap,
+    bumpScale: 0.014,
+  });
+
+const glossEyeMat = (color = '#201712') =>
+  pbr(color, {
+    roughness: 0.1,
+    metalness: 0.05,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.4,
+  });
+
+const brassMat = (color = '#F4C95D', emissiveIntensity = 0.28) =>
+  pbr(color, {
+    roughness: 0.24,
+    metalness: 0.88,
+    clearcoat: 0.35,
+    emissive: new THREE.Color('#FFD27A'),
+    emissiveIntensity,
+    envMapIntensity: 1.35,
+  });
+
+/**
+ * The place in a swing whose speed changes, such as a tail that wags faster on the run. It moves on
+ * a little each frame; time × speed would leap through many swings whenever the speed changes.
+ */
+function makeSwing(): (dt: number | undefined, speed: number) => number {
+  let phase = 0;
+  return (dt = 0, speed) => (phase += dt * speed);
+}
+
+function enableShadows(root: THREE.Object3D, skip?: THREE.Object3D): void {
+  root.traverse((child) => {
+    if (child === skip) return;
+    if (child instanceof THREE.Mesh) {
+      child.castShadow = true;
+      child.receiveShadow = true;
+    }
+  });
+}
 
 function makeShadow(): { shadow: THREE.Mesh; shadowMat: THREE.MeshBasicMaterial } {
   const geo = new THREE.CircleGeometry(0.42, 24);
@@ -63,24 +221,36 @@ function makeGlowSprite(glowMap: THREE.Texture, color: string, scale: number, op
 
 function makeMiniLantern(glowMap: THREE.Texture, s = 1, withLight = true): { group: THREE.Group; glow: THREE.Sprite } {
   const group = new THREE.Group();
-  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.008 * s, 0.008 * s, 0.13 * s, 6), new THREE.MeshBasicMaterial({ color: '#E9D9B5' }));
+  const cord = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.008 * s, 0.008 * s, 0.13 * s, 6),
+    pbr('#E9D9B5', { roughness: 0.88 }),
+  );
   cord.position.y = -0.065 * s;
-  const capMat = lam('#6B4A30');
-  const capGeo = new THREE.BoxGeometry(0.17 * s, 0.028 * s, 0.17 * s);
+  const capMat = pbr('#5E3E26', { roughness: 0.62, metalness: 0.06 });
+  const capGeo = new THREE.BoxGeometry(0.175 * s, 0.03 * s, 0.175 * s);
   const topCap = new THREE.Mesh(capGeo, capMat);
   topCap.position.y = -0.13 * s;
   const bottomCap = new THREE.Mesh(capGeo, capMat);
   bottomCap.position.y = -0.32 * s;
+  // Warm glowing capiz panes. No `transmission`: it makes three.js draw the whole park twice.
   const body = new THREE.Mesh(
     new THREE.BoxGeometry(0.15 * s, 0.18 * s, 0.15 * s),
-    new THREE.MeshBasicMaterial({ map: capizTexture(), color: '#FFE8B0', fog: false }),
+    new THREE.MeshPhysicalMaterial({
+      map: capizTexture(),
+      color: '#FFF2CC',
+      emissive: new THREE.Color('#FFD27A'),
+      emissiveIntensity: 2.35,
+      roughness: 0.25,
+      metalness: 0.02,
+      fog: false,
+    }),
   );
   body.position.y = -0.225 * s;
-  const glow = makeGlowSprite(glowMap, '#FFD27A', 0.78 * s, 0.72);
+  const glow = makeGlowSprite(glowMap, '#FFD27A', 0.78 * s, 0.65);
   glow.position.y = -0.225 * s;
   group.add(cord, topCap, bottomCap, body, glow);
   if (withLight) {
-    const light = new THREE.PointLight('#FFD27A', 3.0, 8, 2);
+    const light = new THREE.PointLight('#FFD27A', 2.6, 7.5, 2);
     light.position.set(0, -0.22 * s, -0.04);
     group.add(light);
   }
@@ -118,32 +288,33 @@ function buildSpiritCat(): CharacterRig {
   root.add(shadow);
 
   const glowMap = glowTexture();
-  const fur = lam('#F3EDE2');
-  const furShade = lam('#E4D7C0');
-  const innerEar = lam('#E8A690');
-  const scarfMat = lam('#E8833A');
-  const eyeMat = lam('#2B201A');
+  const weaveBump = makeWeaveBumpTex();
+  const fur = furMat('#F3EDE2', '#FFF7E8');
+  const furShade = furMat('#E4D7C0', '#F7EAD2');
+  const innerEar = pbr('#E8A690', { roughness: 0.72 });
+  const scarfMat = clothMat('#D96F2C', weaveBump, '#FFBE86');
+  const eyeMat = glossEyeMat('#221814');
 
-  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 12), fur);
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.24, 22, 16), fur);
   torso.scale.set(1.02, 0.86, 1.38);
   torso.position.set(0, 0.36, 0.02);
   body.add(torso);
 
-  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), furShade);
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.17, 18, 14), furShade);
   chest.position.set(0, 0.35, -0.2);
   body.add(chest);
 
-  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.042, 8, 16), scarfMat);
+  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.044, 12, 24), scarfMat);
   scarf.rotation.x = Math.PI / 2 + 0.25;
   scarf.position.set(0, 0.47, -0.18);
   body.add(scarf);
-  const bell = new THREE.Mesh(new THREE.SphereGeometry(0.042, 10, 8), new THREE.MeshBasicMaterial({ color: '#F4C95D', fog: false }));
+  const bell = new THREE.Mesh(new THREE.SphereGeometry(0.042, 14, 12), brassMat('#F4C95D', 0.35));
   bell.position.set(0, 0.42, -0.34);
   body.add(bell);
 
   const head = new THREE.Group();
   head.position.set(0, 0.6, -0.26);
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), fur);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.21, 22, 18), fur);
   skull.scale.set(1.08, 0.94, 0.96);
   head.add(skull);
 
@@ -151,29 +322,29 @@ function buildSpiritCat(): CharacterRig {
   for (const s of [-1, 1]) {
     const earPivot = new THREE.Group();
     earPivot.position.set(s * 0.13, 0.14, -0.01);
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.17, 6), fur);
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.17, 12), fur);
     ear.position.set(0, 0.05, 0);
     ear.rotation.z = -s * 0.22;
-    const earIn = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.1, 5), innerEar);
+    const earIn = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.1, 10), innerEar);
     earIn.position.set(0, 0.035, -0.022);
     earIn.rotation.z = -s * 0.22;
     earPivot.add(ear, earIn);
     ears.push(earPivot);
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), eyeMat);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.028, 12, 12), eyeMat);
     eye.position.set(s * 0.085, 0.02, -0.185);
-    const blush = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), innerEar);
+    const blush = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), innerEar);
     blush.scale.set(1.1, 0.55, 0.4);
     blush.position.set(s * 0.125, -0.03, -0.16);
     head.add(earPivot, eye, blush);
   }
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), innerEar);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), innerEar);
   nose.position.set(0, -0.025, -0.205);
   head.add(nose);
   body.add(head);
 
   const paws: THREE.Group[] = [];
-  const pawGeo = new THREE.CylinderGeometry(0.055, 0.048, 0.2, 8);
-  const footGeo = new THREE.SphereGeometry(0.056, 8, 8);
+  const pawGeo = new THREE.CylinderGeometry(0.055, 0.048, 0.2, 12);
+  const footGeo = new THREE.SphereGeometry(0.056, 12, 10);
   for (const [x, y, z] of [[-0.12, 0.2, -0.18], [0.12, 0.2, -0.18], [-0.13, 0.2, 0.18], [0.13, 0.2, 0.18]] as const) {
     const p = new THREE.Group();
     p.position.set(x, y, z);
@@ -187,7 +358,7 @@ function buildSpiritCat(): CharacterRig {
     paws.push(p);
   }
 
-  // Signature 4B curled-up tail with glowing firefly tip.
+  // Signature 4B curled-up tail with HDR luminous firefly tip.
   const tailPivot = new THREE.Group();
   tailPivot.position.set(0, 0.36, 0.31);
   const tailCurve = new THREE.CatmullRomCurve3([
@@ -197,26 +368,37 @@ function buildSpiritCat(): CharacterRig {
     new THREE.Vector3(0, 0.44, 0.18),
     new THREE.Vector3(0, 0.41, 0.08),
   ]);
-  const tailMesh = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 16, 0.046, 8, false), fur);
-  const tailTip = new THREE.Mesh(new THREE.SphereGeometry(0.048, 8, 8), new THREE.MeshBasicMaterial({ color: '#FFF3C4', fog: false }));
+  const tailMesh = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 20, 0.046, 10, false), fur);
+  const tailTip = new THREE.Mesh(
+    new THREE.SphereGeometry(0.048, 12, 10),
+    pbr('#FFF6D6', { emissive: new THREE.Color('#FFD97A'), emissiveIntensity: 2.5, roughness: 0.2, fog: false }),
+  );
   tailTip.position.set(0, 0.41, 0.08);
-  const tailGlow = makeGlowSprite(glowMap, '#FFD27A', 0.38, 0.85);
+  const tailGlow = makeGlowSprite(glowMap, '#FFD27A', 0.36, 0.72);
   tailGlow.position.set(0, 0.41, 0.08);
   tailPivot.add(tailMesh, tailTip, tailGlow);
   body.add(tailPivot);
 
   // Floating 4B golden firefly star + warm dusk light above the cat.
-  const star = makeGlowSprite(glowMap, '#FFF3C4', 0.44, 0.95);
+  const starCore = new THREE.Mesh(
+    new THREE.SphereGeometry(0.032, 10, 8),
+    pbr('#FFF8DE', { emissive: new THREE.Color('#FFE082'), emissiveIntensity: 3.0, roughness: 0.15, fog: false }),
+  );
+  const star = makeGlowSprite(glowMap, '#FFF3C4', 0.4, 0.82);
   star.position.set(0, 1.02, -0.05);
-  const light = new THREE.PointLight('#FFD27A', 2.8, 8, 2);
+  starCore.position.copy(star.position);
+  const light = new THREE.PointLight('#FFD27A', 2.6, 8, 2);
   light.position.set(0, 0.95, -0.15);
-  root.add(star, light);
+  root.add(starCore, star, light);
+  enableShadows(body);
+
+  const wag = makeSwing();
 
   return {
     root,
     shadow,
     shadowMat,
-    animate({ t, y, vy, stride, run, walkPhase, air, sit, landDip, reducedMotion }) {
+    animate({ t, dt, y, vy, stride, run, walkPhase, air, sit, landDip, reducedMotion }) {
       const jumpTilt = THREE.MathUtils.clamp(vy / 5.4, -1, 1);
       const bobAmp = THREE.MathUtils.lerp(0.045, 0.115, run);
       const bob = reducedMotion ? 0 : Math.abs(Math.sin(walkPhase)) * bobAmp * stride;
@@ -259,7 +441,7 @@ function buildSpiritCat(): CharacterRig {
         p.scale.y = THREE.MathUtils.lerp(1, 0.32, sit);
       });
 
-      tailPivot.rotation.z = reducedMotion ? 0 : Math.sin(t * (2.2 + stride * 3.2 + run * 4.5)) * (0.1 + 0.16 * stride);
+      tailPivot.rotation.z = reducedMotion ? 0 : Math.sin(wag(dt, 2.2 + stride * 2.4 + run * 2.4)) * (0.1 + 0.16 * stride);
       tailPivot.rotation.x = THREE.MathUtils.lerp(-0.48 * run * (1 - air * 0.4), -0.16, sit);
 
       const starY = THREE.MathUtils.lerp(1.02 + y * 0.88 - 0.08 * run, BENCH_SEAT_HEIGHT + 0.72, sit);
@@ -268,6 +450,7 @@ function buildSpiritCat(): CharacterRig {
         starY + (reducedMotion ? 0 : Math.sin(t * 2.3) * 0.06),
         -0.05 + 0.24 * run * (1 - sit),
       );
+      starCore.position.copy(star.position);
       light.position.copy(star.position);
       const sc = reducedMotion ? 0.42 : 0.38 + 0.07 * run + Math.sin(t * 3.2) * 0.06;
       star.scale.set(sc, sc, 1);
@@ -285,23 +468,25 @@ function buildAspin(): CharacterRig {
   root.add(shadow);
 
   const glowMap = glowTexture();
-  const coat = lam('#DCAA72');
-  const cream = lam('#F5ECDC');
-  const teal = lam('#143D4C');
-  const noseMat = lam('#2B201A');
+  const weaveBump = makeWeaveBumpTex();
+  const coat = furMat('#DCAA72', '#F8DFC0');
+  const earDark = furMat('#B57F4B', '#E3BA91');
+  const cream = furMat('#F5ECDC', '#FFF9EE');
+  const teal = clothMat('#154759', weaveBump, '#63A8BD');
+  const noseMat = glossEyeMat('#201712');
 
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.56, 12), coat);
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.56, 18), coat);
   torso.rotation.x = Math.PI / 2;
   torso.position.set(0, 0.44, 0.02);
   body.add(torso);
-  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), cream);
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 14), cream);
   chest.position.set(0, 0.44, -0.22);
   body.add(chest);
-  const rump = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), coat);
+  const rump = new THREE.Mesh(new THREE.SphereGeometry(0.19, 18, 14), coat);
   rump.position.set(0, 0.45, 0.26);
   body.add(rump);
 
-  const bandanna = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.24, 6), teal);
+  const bandanna = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.24, 14), teal);
   bandanna.rotation.x = Math.PI + 0.35;
   bandanna.position.set(0, 0.48, -0.28);
   body.add(bandanna);
@@ -314,10 +499,10 @@ function buildAspin(): CharacterRig {
 
   const head = new THREE.Group();
   head.position.set(0, 0.72, -0.3);
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.185, 14, 12), coat);
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.185, 22, 18), coat);
   const snout = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.11, 0.2), cream);
   snout.position.set(0, -0.04, -0.18);
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.034, 8, 8), noseMat);
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.034, 12, 10), noseMat);
   nose.position.set(0, -0.005, -0.28);
   head.add(skull, snout, nose);
 
@@ -325,22 +510,22 @@ function buildAspin(): CharacterRig {
   for (const s of [-1, 1]) {
     const earBase = new THREE.Group();
     earBase.position.set(s * 0.13, 0.14, -0.02);
-    const earUp = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.16, 6), coat);
+    const earUp = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.16, 10), coat);
     earUp.rotation.z = -s * 0.28;
-    const earTip = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.11, 5), lam('#B8844F'));
+    const earTip = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.11, 10), earDark);
     earTip.position.set(s * 0.04, 0.06, -0.04);
     earTip.rotation.set(-0.95, 0, -s * 0.45);
     earBase.add(earUp, earTip);
     ears.push(earBase);
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), noseMat);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 10), noseMat);
     eye.position.set(s * 0.075, 0.035, -0.165);
     head.add(earBase, eye);
   }
   body.add(head);
 
   const legs: THREE.Group[] = [];
-  const legGeo = new THREE.CylinderGeometry(0.054, 0.045, 0.34, 8);
-  const pawGeo = new THREE.SphereGeometry(0.052, 8, 8);
+  const legGeo = new THREE.CylinderGeometry(0.054, 0.045, 0.34, 12);
+  const pawGeo = new THREE.SphereGeometry(0.052, 12, 10);
   for (const [x, z] of [[-0.11, -0.19], [0.11, -0.19], [-0.11, 0.22], [0.11, 0.22]] as const) {
     const l = new THREE.Group();
     l.position.set(x, 0.36, z);
@@ -361,17 +546,20 @@ function buildAspin(): CharacterRig {
     new THREE.Vector3(0, 0.14, 0.18),
     new THREE.Vector3(0, 0.34, 0.16),
   ]);
-  tailPivot.add(new THREE.Mesh(new THREE.TubeGeometry(tCurve, 12, 0.04, 7, false), coat));
+  tailPivot.add(new THREE.Mesh(new THREE.TubeGeometry(tCurve, 16, 0.04, 10, false), coat));
   body.add(tailPivot);
 
   const firefly = makeGlowSprite(glowMap, '#FFF3C4', 0.28, 0.9);
   root.add(firefly);
+  enableShadows(body);
+
+  const wag = makeSwing();
 
   return {
     root,
     shadow,
     shadowMat,
-    animate({ t, y, vy, stride, run, walkPhase, air, sit, landDip, reducedMotion }) {
+    animate({ t, dt, y, vy, stride, run, walkPhase, air, sit, landDip, reducedMotion }) {
       const jumpTilt = THREE.MathUtils.clamp(vy / 5.4, -1, 1);
       const bobAmp = THREE.MathUtils.lerp(0.048, 0.125, run);
       const bob = reducedMotion ? 0 : Math.abs(Math.sin(walkPhase)) * bobAmp * stride;
@@ -401,7 +589,7 @@ function buildAspin(): CharacterRig {
         l.rotation.x = THREE.MathUtils.lerp(standRot, idx < 2 ? -0.4 : 1.0, sit);
       });
 
-      tailPivot.rotation.z = reducedMotion ? 0 : Math.sin(t * (6.2 + stride * 5 + run * 6)) * (0.38 + 0.14 * run);
+      tailPivot.rotation.z = reducedMotion ? 0 : Math.sin(wag(dt, 6.2 + stride * 2.4 + run * 2.6)) * (0.38 + 0.14 * run);
       tailPivot.rotation.x = THREE.MathUtils.lerp(-0.42 * run, 0, sit);
       const sway = reducedMotion ? 0 : Math.sin(t * 3.6 + walkPhase * 0.5) * (0.04 + 0.1 * stride + 0.14 * run);
       lanternPivot.rotation.x = -body.rotation.x + sway + 0.22 * run * (1 - sit);
@@ -427,15 +615,23 @@ function buildLanternKeeper(): CharacterRig {
   root.add(shadow);
 
   const glowMap = glowTexture();
-  const capeMat = lam('#1A5366');
-  const trimMat = lam('#F4C95D');
-  const tunicMat = lam('#F3EDE2');
-  const skinMat = lam('#D9A782');
-  const pantMat = lam('#3A2E28');
-  const bootMat = lam('#4A362B');
+  const weaveBump = makeWeaveBumpTex();
+  const rattanTex = makeRattanTex();
+  const capeMat = clothMat('#1C586C', weaveBump, '#7CC4D6');
+  const trimMat = brassMat('#F4C95D', 0.22);
+  const scarfMat = clothMat('#D96F2C', weaveBump, '#FFBE86');
+  const tunicMat = furMat('#F3EDE2', '#FFF9EE');
+  const skinMat = pbr('#D9A782', { roughness: 0.64, sheen: 0.22, sheenColor: new THREE.Color('#FFE0C8') });
+  const pantMat = clothMat('#3E3028', weaveBump, '#6E5A4C');
+  const bootMat = pbr('#523B2D', { roughness: 0.52, clearcoat: 0.18 });
+  const hairMat = pbr('#261C17', { roughness: 0.58, sheen: 0.25, sheenColor: new THREE.Color('#6A5448') });
+  const eyeMat = glossEyeMat('#201712');
+  const cheekMat = pbr('#E69B84', { roughness: 0.72 });
+  const hatMat = pbr('#DFC28C', { map: rattanTex, bumpMap: rattanTex, bumpScale: 0.022, roughness: 0.88 });
+  const staffMat = pbr('#9A7548', { roughness: 0.66, clearcoat: 0.12 });
 
-  const thighGeo = new THREE.CylinderGeometry(0.072, 0.064, 0.21, 8);
-  const shinGeo = new THREE.CylinderGeometry(0.062, 0.054, 0.2, 8);
+  const thighGeo = new THREE.CylinderGeometry(0.072, 0.064, 0.21, 12);
+  const shinGeo = new THREE.CylinderGeometry(0.062, 0.054, 0.2, 12);
   const bootGeo = new THREE.BoxGeometry(0.115, 0.08, 0.19);
   const makeLeg = (x: number) => {
     const hip = new THREE.Group();
@@ -456,14 +652,14 @@ function buildLanternKeeper(): CharacterRig {
   const left = makeLeg(-0.1);
   const right = makeLeg(0.1);
 
-  const poncho = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.62, 16), capeMat);
+  const poncho = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.62, 24), capeMat);
   poncho.position.y = 0.74;
   body.add(poncho);
-  const hem = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.022, 6, 20), trimMat);
+  const hem = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.022, 10, 28), trimMat);
   hem.rotation.x = Math.PI / 2;
   hem.position.y = 0.44;
   body.add(hem);
-  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.042, 8, 16), lam('#E8833A'));
+  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.044, 12, 22), scarfMat);
   scarf.rotation.x = Math.PI / 2;
   scarf.position.y = 1.01;
   body.add(scarf);
@@ -471,12 +667,12 @@ function buildLanternKeeper(): CharacterRig {
   // Tiny loafing Puspin cat perched on the left shoulder.
   const shoulderCat = new THREE.Group();
   shoulderCat.position.set(-0.24, 0.99, 0.02);
-  const sBody = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), tunicMat);
+  const sBody = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 12), tunicMat);
   sBody.scale.set(0.95, 0.78, 1.3);
-  const sHead = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), tunicMat);
+  const sHead = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 12), tunicMat);
   sHead.position.set(0, 0.075, -0.075);
   for (const s of [-1, 1]) {
-    const e = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.055, 5), tunicMat);
+    const e = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.055, 8), tunicMat);
     e.position.set(s * 0.04, 0.13, -0.075);
     shoulderCat.add(e);
   }
@@ -486,14 +682,14 @@ function buildLanternKeeper(): CharacterRig {
   // Head + face (hair tilted back so face stays clearly visible) + wide woven salakot.
   const head = new THREE.Group();
   head.position.y = 1.17;
-  head.add(new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 12), skinMat));
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), lam('#2B201A'));
+  head.add(new THREE.Mesh(new THREE.SphereGeometry(0.17, 22, 18), skinMat));
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.18, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
   hair.rotation.x = 0.48;
   head.add(hair);
   for (const s of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.021, 8, 8), lam('#2B201A'));
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 10), eyeMat);
     eye.position.set(s * 0.058, 0.006, -0.158);
-    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.023, 8, 6), lam('#E69B84'));
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.023, 10, 8), cheekMat);
     cheek.scale.set(1.1, 0.6, 0.4);
     cheek.position.set(s * 0.095, -0.032, -0.14);
     head.add(eye, cheek);
@@ -501,8 +697,8 @@ function buildLanternKeeper(): CharacterRig {
   const hat = new THREE.Group();
   hat.position.set(0, 0.12, 0.01);
   hat.rotation.x = -0.08;
-  hat.add(new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.15, 18), lam('#D9BA82')));
-  const hatPin = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 8), new THREE.MeshBasicMaterial({ color: '#F4C95D', fog: false }));
+  hat.add(new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.15, 28), hatMat));
+  const hatPin = new THREE.Mesh(new THREE.SphereGeometry(0.034, 12, 10), brassMat('#F4C95D', 0.42));
   hatPin.position.y = 0.09;
   hat.add(hatPin);
   head.add(hat);
@@ -511,9 +707,9 @@ function buildLanternKeeper(): CharacterRig {
   // Bamboo lantern staff held in right hand.
   const staffArm = new THREE.Group();
   staffArm.position.set(0.32, 0.9, -0.08);
-  const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.024, 1.38, 8), lam('#8E6B42'));
+  const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.024, 1.38, 12), staffMat);
   staff.position.y = -0.12;
-  const crook = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.24), lam('#8E6B42'));
+  const crook = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.24), staffMat);
   crook.position.set(0, 0.56, -0.11);
   const lanternPivot = new THREE.Group();
   lanternPivot.position.set(0, 0.54, -0.22);
@@ -524,6 +720,7 @@ function buildLanternKeeper(): CharacterRig {
 
   const firefly = makeGlowSprite(glowMap, '#FFF3C4', 0.26, 0.9);
   root.add(firefly);
+  enableShadows(body);
 
   return {
     root,
@@ -580,45 +777,71 @@ function buildFireflySpirit(): CharacterRig {
   root.add(shadow);
 
   const glowMap = glowTexture();
-  const cloakMat = lam('#FBF8F2', { side: THREE.DoubleSide });
-  const innerMat = lam('#174859');
-  const goldMat = new THREE.MeshBasicMaterial({ color: '#F4C95D', fog: false });
+  const wingTex = makeWingVeinTex();
+  const cloakMat = pbr('#FBF8F2', {
+    roughness: 0.46,
+    sheen: 0.72,
+    sheenRoughness: 0.45,
+    sheenColor: new THREE.Color('#FFF4D6'),
+    side: THREE.DoubleSide,
+  });
+  const innerMat = pbr('#123D4E', { roughness: 0.65, sheen: 0.4, sheenColor: new THREE.Color('#4A9AB0') });
+  const maskMat = pbr('#123B4D', { roughness: 0.28, metalness: 0.18, clearcoat: 0.65, clearcoatRoughness: 0.22 });
+  const goldMat = brassMat('#F4C95D', 1.45);
+  const eyeGlowMat = pbr('#FFF6CC', { emissive: new THREE.Color('#FFDA75'), emissiveIntensity: 2.9, roughness: 0.12, fog: false });
 
-  const cloak = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.88, 18, 1, true), cloakMat);
+  const cloak = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.88, 28, 1, true), cloakMat);
   cloak.position.y = 0.62;
   body.add(cloak);
-  const innerCore = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.72, 14), innerMat);
+  const innerCore = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.72, 22), innerMat);
   innerCore.position.y = 0.56;
   body.add(innerCore);
-  const goldTrim = new THREE.Mesh(new THREE.TorusGeometry(0.315, 0.018, 6, 22), goldMat);
+  const goldTrim = new THREE.Mesh(new THREE.TorusGeometry(0.315, 0.018, 10, 32), goldMat);
   goldTrim.rotation.x = Math.PI / 2;
   goldTrim.position.y = 0.19;
   body.add(goldTrim);
 
   const head = new THREE.Group();
   head.position.y = 1.12;
-  head.add(new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 12), lam('#FBF8F2')));
-  const face = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), lam('#103546'));
+  head.add(new THREE.Mesh(new THREE.SphereGeometry(0.19, 22, 18), cloakMat));
+  const face = new THREE.Mesh(new THREE.SphereGeometry(0.145, 20, 16), maskMat);
   face.position.z = -0.055;
   head.add(face);
   for (const s of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), goldMat);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 10), eyeGlowMat);
     eye.position.set(s * 0.055, 0.01, -0.18);
     head.add(eye);
   }
-  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.018, 8, 24), goldMat);
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.019, 12, 32), goldMat);
   halo.rotation.x = Math.PI / 2 + 0.18;
   halo.position.set(0, 0.2, 0.03);
   head.add(halo);
   body.add(head);
 
-  const wingMat = new THREE.MeshBasicMaterial({ color: '#FFE699', transparent: true, opacity: 0.46, side: THREE.DoubleSide, fog: false });
+  // Translucent veined iridescent firefly wings. See-through by opacity, not `transmission`,
+  // which makes three.js draw the whole park twice.
+  const wingMat = new THREE.MeshPhysicalMaterial({
+    color: '#FFE8A8',
+    map: wingTex,
+    roughness: 0.14,
+    metalness: 0.05,
+    ior: 1.38,
+    iridescence: 0.92,
+    iridescenceIOR: 1.36,
+    emissive: new THREE.Color('#FFD27A'),
+    emissiveIntensity: 0.55,
+    transparent: true,
+    opacity: 0.62,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    fog: false,
+  });
   const wings: THREE.Group[] = [];
   for (const s of [-1, 1]) {
     const wp = new THREE.Group();
     wp.position.set(s * 0.08, 0.88, 0.16);
-    const wing = new THREE.Mesh(new THREE.CircleGeometry(0.28, 14), wingMat);
-    wing.scale.set(0.55, 1.35, 1);
+    const wing = new THREE.Mesh(new THREE.CircleGeometry(0.29, 20), wingMat);
+    wing.scale.set(0.56, 1.38, 1);
     wing.position.set(s * 0.16, 0.06, 0.05);
     wing.rotation.z = -s * 0.35;
     wp.add(wing);
@@ -626,34 +849,43 @@ function buildFireflySpirit(): CharacterRig {
     wings.push(wp);
   }
 
-  const orb = makeGlowSprite(glowMap, '#FFE8A3', 0.48, 0.92);
+  const orbCore = new THREE.Mesh(
+    new THREE.SphereGeometry(0.068, 16, 14),
+    pbr('#FFF9E0', { emissive: new THREE.Color('#FFDC80'), emissiveIntensity: 2.75, roughness: 0.12, fog: false }),
+  );
+  orbCore.position.set(0, 0.78, -0.34);
+  const orb = makeGlowSprite(glowMap, '#FFE8A3', 0.44, 0.78);
   orb.position.set(0, 0.78, -0.34);
-  const light = new THREE.PointLight('#FFD27A', 3.0, 8, 2);
+  const light = new THREE.PointLight('#FFD27A', 2.8, 8, 2);
   light.position.set(0, 0.78, -0.34);
-  body.add(orb, light);
+  body.add(orbCore, orb, light);
+  enableShadows(body);
+
+  const [hovering, haloTurn, flapping, orbPulse] = [makeSwing(), makeSwing(), makeSwing(), makeSwing()];
 
   return {
     root,
     shadow,
     shadowMat,
-    animate({ t, y, stride, run, air, sit, landDip, reducedMotion }) {
-      const hover = reducedMotion ? 0 : Math.sin(t * (2.5 + run * 4.5)) * (0.05 + 0.03 * run);
+    animate({ dt, y, stride, run, air, sit, landDip, reducedMotion }) {
+      const hover = reducedMotion ? 0 : Math.sin(hovering(dt, 2.5 + run * 4.5)) * (0.05 + 0.03 * run);
       const standY = y + 0.06 + 0.09 * run + hover * (1 - air) - landDip * 0.5;
       const sitY = BENCH_SEAT_HEIGHT - 0.16 + hover * 0.4;
       body.position.y = THREE.MathUtils.lerp(standY, sitY, sit);
       // Swoop smoothly forward when gliding fast.
       body.rotation.x = THREE.MathUtils.lerp(-stride * (0.12 + 0.28 * run), 0.04, sit);
       head.rotation.x = THREE.MathUtils.lerp(-body.rotation.x * 0.65, 0, sit);
-      if (!reducedMotion) halo.rotation.z = t * (0.7 + run * 2.8);
+      if (!reducedMotion) halo.rotation.z = haloTurn(dt, 0.7 + run * 2.8);
 
-      const flapSpeed = air > 0.1 ? 15 : 2.8 + stride * 4.5 + run * 14.5;
-      const flapAmp = reducedMotion ? 0 : air > 0.1 ? 0.52 : 0.1 + stride * 0.16 + run * 0.34;
-      const flap = Math.sin(t * flapSpeed) * flapAmp;
+      const flapSpeed = THREE.MathUtils.lerp(2.8 + stride * 4.5 + run * 9, 15, air);
+      const flapAmp = reducedMotion ? 0 : THREE.MathUtils.lerp(0.1 + stride * 0.16 + run * 0.34, 0.52, air);
+      const flap = Math.sin(flapping(dt, flapSpeed)) * flapAmp;
       wings[0]!.rotation.y = 0.42 + 0.18 * run + flap;
       wings[1]!.rotation.y = -0.42 - 0.18 * run - flap;
-      const osc = reducedMotion ? 0.46 : 0.44 + 0.12 * run + Math.sin(t * (3.1 + run * 4)) * 0.07;
+      const osc = reducedMotion ? 0.46 : 0.44 + 0.12 * run + Math.sin(orbPulse(dt, 3.1 + run * 4)) * 0.07;
       orb.scale.set(osc, osc, 1);
       orb.position.z = -0.34 - 0.08 * run;
+      orbCore.position.z = orb.position.z;
     },
     dispose: makeDispose(root),
   };
@@ -668,21 +900,30 @@ function buildLittleTala(): CharacterRig {
   root.add(shadow);
 
   const glowMap = glowTexture();
-  const skin = lam('#D9A782');
-  const tunic = lam('#E8833A');
-  const cream = lam('#FBF8F2');
-  const leafHat = lam('#4F7A5A');
-  const hairMat = lam('#2B201A');
-  const pantMat = lam('#3A2E28');
-  const shoeMat = lam('#7A5536');
+  const weaveBump = makeWeaveBumpTex();
+  const leafTex = makeLeafHatTex();
+  const rattanTex = makeRattanTex();
+  const skin = pbr('#D9A782', { roughness: 0.62, sheen: 0.24, sheenColor: new THREE.Color('#FFE0C8') });
+  const tunic = clothMat('#E47E35', weaveBump, '#FFC796');
+  const cream = clothMat('#FBF8F2', weaveBump, '#FFFFFF');
+  const leafHat = pbr('#53855D', { map: leafTex, bumpMap: leafTex, bumpScale: 0.02, roughness: 0.64, sheen: 0.35, sheenColor: new THREE.Color('#9ED49E') });
+  const stemMat = pbr('#3B5E44', { roughness: 0.78 });
+  const hairMat = pbr('#261C17', { roughness: 0.56, sheen: 0.26, sheenColor: new THREE.Color('#6A5448') });
+  const eyeMat = glossEyeMat('#201712');
+  const cheekMat = pbr('#E69B84', { roughness: 0.7 });
+  const pantMat = clothMat('#43342C', weaveBump, '#786254');
+  const shoeMat = pbr('#6E4C32', { roughness: 0.5, clearcoat: 0.2 });
+  const bagMat = pbr('#D4B176', { map: rattanTex, bumpMap: rattanTex, bumpScale: 0.018, roughness: 0.86 });
+  const buddyBodyMat = pbr('#FFF4CC', { emissive: new THREE.Color('#FFE08A'), emissiveIntensity: 0.6, roughness: 0.35, fog: false });
+  const buddyEarMat = pbr('#F4C95D', { emissive: new THREE.Color('#FFD266'), emissiveIntensity: 0.9, roughness: 0.35, fog: false });
 
   const legs: THREE.Group[] = [];
   for (const x of [-0.09, 0.09]) {
     const l = new THREE.Group();
     l.position.set(x, 0.3, 0);
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.055, 0.25, 8), pantMat);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.055, 0.25, 12), pantMat);
     leg.position.y = -0.12;
-    const shoe = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), shoeMat);
+    const shoe = new THREE.Mesh(new THREE.SphereGeometry(0.065, 12, 10), shoeMat);
     shoe.scale.set(1, 0.65, 1.3);
     shoe.position.set(0, -0.25, -0.02);
     l.add(leg, shoe);
@@ -690,28 +931,28 @@ function buildLittleTala(): CharacterRig {
     legs.push(l);
   }
 
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.25, 0.42, 12), tunic);
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.25, 0.42, 20), tunic);
   torso.position.y = 0.5;
   body.add(torso);
-  const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.228, 0.244, 0.07, 12), cream);
+  const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.228, 0.244, 0.07, 20), cream);
   stripe.position.y = 0.36;
   body.add(stripe);
 
-  const bag = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.18), lam('#CFA96B'));
+  const bag = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.18), bagMat);
   bag.position.set(-0.24, 0.44, 0.04);
   bag.rotation.z = 0.18;
   body.add(bag);
 
   const head = new THREE.Group();
   head.position.y = 0.92;
-  head.add(new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), skin));
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.252, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
+  head.add(new THREE.Mesh(new THREE.SphereGeometry(0.24, 24, 20), skin));
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.252, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
   hair.rotation.x = 0.46;
   head.add(hair);
   for (const s of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), hairMat);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.029, 12, 10), eyeMat);
     eye.position.set(s * 0.082, 0.01, -0.218);
-    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.032, 8, 6), lam('#E69B84'));
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), cheekMat);
     cheek.scale.set(1.1, 0.6, 0.4);
     cheek.position.set(s * 0.13, -0.04, -0.19);
     head.add(eye, cheek);
@@ -719,8 +960,8 @@ function buildLittleTala(): CharacterRig {
   const hat = new THREE.Group();
   hat.position.set(0, 0.18, 0.02);
   hat.rotation.x = -0.12;
-  const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.16, 12), leafHat);
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.12, 6), lam('#3B5E44'));
+  const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.35, 0.16, 22), leafHat);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.02, 0.12, 8), stemMat);
   stem.position.set(0, 0.1, 0);
   stem.rotation.z = 0.25;
   hat.add(leaf, stem);
@@ -730,7 +971,7 @@ function buildLittleTala(): CharacterRig {
   const rightArm = new THREE.Group();
   rightArm.position.set(0.23, 0.64, -0.04);
   rightArm.rotation.x = 0.48;
-  const armMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.044, 0.28, 8), tunic);
+  const armMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.044, 0.28, 12), tunic);
   armMesh.position.y = -0.14;
   const jarPivot = new THREE.Group();
   jarPivot.position.set(0, -0.28, -0.02);
@@ -742,25 +983,28 @@ function buildLittleTala(): CharacterRig {
   // Tiny glowing spirit companion pup/cat hopping at Tala's heels.
   const buddy = new THREE.Group();
   buddy.position.set(-0.36, 0.14, 0.24);
-  const bBody = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshBasicMaterial({ color: '#FFF3C4', fog: false }));
+  const bBody = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 12), buddyBodyMat);
   bBody.scale.set(0.95, 0.85, 1.25);
-  const bHead = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshBasicMaterial({ color: '#FFF8DE', fog: false }));
+  const bHead = new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 12), buddyBodyMat);
   bHead.position.set(0, 0.09, -0.09);
   for (const s of [-1, 1]) {
-    const be = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.075, 5), new THREE.MeshBasicMaterial({ color: '#F4C95D', fog: false }));
+    const be = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.075, 8), buddyEarMat);
     be.position.set(s * 0.05, 0.16, -0.08);
     buddy.add(be);
   }
-  const bGlow = makeGlowSprite(glowMap, '#FFD27A', 0.46, 0.85);
+  const bGlow = makeGlowSprite(glowMap, '#FFD27A', 0.44, 0.74);
   bGlow.position.y = 0.05;
   buddy.add(bBody, bHead, bGlow);
   root.add(buddy);
+  enableShadows(body);
+  enableShadows(buddy);
 
+  const buddyTurn = makeSwing();
   return {
     root,
     shadow,
     shadowMat,
-    animate({ t, y, vy, stride, run, walkPhase, air, sit, landDip, reducedMotion }) {
+    animate({ t, dt, y, vy, stride, run, walkPhase, air, sit, landDip, reducedMotion }) {
       const jumpTilt = THREE.MathUtils.clamp(vy / 5.4, -1, 1);
       const swingAmp = THREE.MathUtils.lerp(0.54, 1.04, run);
       const swing = reducedMotion ? 0 : Math.sin(walkPhase) * swingAmp * stride;
@@ -793,7 +1037,7 @@ function buildLittleTala(): CharacterRig {
         THREE.MathUtils.lerp(0.24 + 0.18 * run, -0.02, sit),
       );
       buddy.rotation.x = reducedMotion ? 0 : -0.18 * run * (1 - sit);
-      buddy.rotation.y = reducedMotion ? 0 : Math.sin(t * (2 + run * 3)) * 0.16;
+      buddy.rotation.y = reducedMotion ? 0 : Math.sin(buddyTurn(dt, 2 + run * 3)) * 0.16;
     },
     dispose: makeDispose(root),
   };
@@ -835,7 +1079,30 @@ export function Avatar({
   character: CharacterId;
   reducedMotion: boolean;
 }) {
-  const rig = useMemo(() => buildCharacter(character), [character]);
+  const proceduralRig = useMemo(() => buildCharacter(character), [character]);
+  const [glbRig, setGlbRig] = useState<CharacterRig | null>(null);
+  const rig = glbRig ?? proceduralRig;
+
+  useEffect(() => {
+    let live = true;
+    let loaded: CharacterRig | null = null;
+    setGlbRig(null);
+    void loadCharacterGlbRig(character).then((next) => {
+      if (!live) {
+        next?.dispose();
+        return;
+      }
+      loaded = next;
+      if (next) setGlbRig(next);
+    });
+    return () => {
+      live = false;
+      loaded?.dispose();
+    };
+  }, [character]);
+
+  useEffect(() => () => proceduralRig.dispose(), [proceduralRig]);
+
   const dust = useMemo(() => {
     const group = new THREE.Group();
     const geo = new THREE.SphereGeometry(0.065, 6, 6);
@@ -871,7 +1138,6 @@ export function Avatar({
   const dustTimer = useRef(0);
   const dustCursor = useRef(0);
 
-  useEffect(() => () => rig.dispose(), [rig]);
   useEffect(() => () => dust.dispose(), [dust]);
 
   useFrame(({ clock }, rawDelta) => {
@@ -953,6 +1219,7 @@ export function Avatar({
 
     rig.animate({
       t,
+      dt,
       y: p.y,
       vy: p.vy,
       stride: stride.current,

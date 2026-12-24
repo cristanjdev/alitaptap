@@ -1,4 +1,6 @@
+import { createFlight, type LanternFlight } from './lantern-flight.ts';
 import type { Vec2 } from './layout.ts';
+import { createTouch, type ParkTouch } from './touch.ts';
 
 /**
  * The bridge between the 3D scene and the page around it. The scene owns movement; the page
@@ -73,6 +75,10 @@ export interface ParkController {
   standUp: (withJump?: boolean) => boolean;
   jump: () => boolean;
   flare: (slug: string) => void;
+  /** The camera's flight to a lantern's close-up and back. */
+  flight: LanternFlight;
+  /** What the visitor points at or has just tapped. */
+  touch: ParkTouch;
   /** Called a few times a second while the visitor moves, and once when they stop. */
   subscribe: (listener: () => void) => () => void;
   notify: () => void;
@@ -102,6 +108,8 @@ export function createController(start: Vec2 & { yaw: number }): ParkController 
     standUp: () => false,
     jump: () => false,
     flare: () => undefined,
+    flight: createFlight(),
+    touch: createTouch(),
     subscribe(listener) {
       listeners.add(listener);
       return () => {

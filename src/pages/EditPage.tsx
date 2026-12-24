@@ -10,6 +10,7 @@ import { Dialog } from '../components/Dialog.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { LanternPreviewCard } from '../components/LanternPreviewCard.tsx';
+import { Loading } from '../components/Loading.tsx';
 import { AboutFields, draftOf, fieldsOf, StoryFields, type Fields } from '../components/MemorialFields.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { PhotoCrop } from '../components/PhotoCrop.tsx';
@@ -79,7 +80,7 @@ function EditPage({ slug }: { slug: string }) {
   return (
     <div className="page-light">
       <main id="main" className="page-narrow make-page">
-        {state.status === 'loading' && <p className="muted" role="status">…</p>}
+        {state.status === 'loading' && <Loading />}
         {state.status === 'signedOut' && (
           <section className="auth-card" aria-labelledby="edit-signin-title">
             <h1 id="edit-signin-title" className="page-title">{t('edit.title')}</h1>
@@ -208,7 +209,6 @@ function EditForm({ memorial, onGone }: { memorial: Memorial; onGone: () => void
     const pet = check.pet;
     const petPlace = placeName(pet.place);
     const petYears = lifeYears(pet);
-    const plaqueSubtitle = [petYears, petPlace].filter(Boolean).join(' · ');
     const card = (photo: CanvasImageSource): CardContent => ({
       name: pet.name,
       line: shareCardBio({
@@ -234,7 +234,7 @@ function EditForm({ memorial, onGone }: { memorial: Memorial; onGone: () => void
         form.append('small', prepared.small, 'small.jpg');
         form.append('large', prepared.large, 'large.jpg');
         if (sensitive) form.append('sensitive', '1');
-        else form.append('card', await renderBestShareCardJpeg(card(prepared.largeCanvas), { subtitle: plaqueSubtitle }), 'card.jpg');
+        else form.append('card', await renderBestShareCardJpeg(card(prepared.largeCanvas), { subtitle: petYears }), 'card.jpg');
       } else if (mode === 'remove' && current) {
         form.append('photo', 'remove');
       } else if (current) {
@@ -248,7 +248,7 @@ function EditForm({ memorial, onGone }: { memorial: Memorial; onGone: () => void
           if (wordsChanged || markedBefore || !current.card) {
             try {
               const image = await loadImage(current.large ?? current.small ?? '');
-              form.append('card', await renderBestShareCardJpeg(card(image), { subtitle: plaqueSubtitle }), 'card.jpg');
+              form.append('card', await renderBestShareCardJpeg(card(image), { subtitle: petYears }), 'card.jpg');
             } catch {
               // An old card would show the old name: links then show the photo itself.
               if (wordsChanged) form.append('dropCard', '1');

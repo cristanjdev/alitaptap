@@ -2,24 +2,29 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { datesOn, manilaDay } from '../../shared/dates.ts';
 import { memorialPath, parkPath, withLang } from '../../shared/paths.ts';
-import { isParkCode, parkName } from '../../shared/places.ts';
+import { isParkCode, parkName, placeName } from '../../shared/places.ts';
 import type { Grove, Lantern, Memorial, OfferingKind, ParkSummary } from '../../shared/types.ts';
 import { ApiError, api, errorKey } from '../api.ts';
 import { CharacterBadge, CharacterPicker } from '../components/CharacterPicker.tsx';
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { Loading } from '../components/Loading.tsx';
 import { ParkLanternFullView } from '../components/ParkLanternFullView.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { SelectPicker } from '../components/SelectPicker.tsx';
 import { useT } from '../i18n.ts';
 import { lifeYears } from '../lib/format.ts';
+import { lanternBack } from '../lib/lantern-back.ts';
 import { useAsync, useCoarsePointer, useNarrow, usePresence, useReducedMotion, useTitle } from '../lib/hooks.ts';
+import { portraitUrl } from '../lib/portrait.ts';
 import { readCharacter, saveCharacter, type CharacterId } from '../park/characters.ts';
+import type { CloseupHolder } from '../park/closeup.ts';
 import { createController, type ParkController } from '../park/controller.ts';
 import { Joystick } from '../park/Joystick.tsx';
+import { plainBack } from '../park/lantern-words.ts';
 import { buildLayout, nearestBench, type ParkLayout, type Vec2 } from '../park/layout.ts';
-import type { Flare } from '../park/Lanterns.tsx';
+import type { BackWriter, Flare } from '../park/Lanterns.tsx';
 import { ParkMap } from '../park/Minimap.tsx';
 import { detectQuality, type Quality } from '../park/quality.ts';
 
@@ -116,7 +121,7 @@ function Park({ place, park }: { place: string; park: string }) {
     return (
       <main id="main" className="park-loading">
         {data.status === 'loading' ? (
-          <p role="status">{t('park.loading')}</p>
+          <Loading label={t('park.loading')} />
         ) : (
           <div className="notice dark">
             <h1>{missing ? t('park.unknownPark') : t('errors.loadFailed')}</h1>
@@ -208,7 +213,7 @@ function Moved({ to, navigate }: { to: string; navigate: ReturnType<typeof useNa
   }, [to, navigate]);
   return (
     <main id="main" className="park-loading">
-      <p role="status">{t('park.loading')}</p>
+      <Loading label={t('park.loading')} />
     </main>
   );
 }
@@ -258,6 +263,16 @@ function ParkWalk({
   const [favouriteBurst, setFavouriteBurst] = useState<Flare | null>(null);
   const [busyOffering, setBusyOffering] = useState<'light' | OfferingKind | null>(null);
   const [details, setDetails] = useState<Memorial | null>(null);
+  const backs = useMemo<BackWriter>(
+    () => ({
+      first: (lantern) => lanternBack(lantern, null, t, lang),
+      whole: async ({ slug }) => {
+        const memorial = await memorialFor(slug);
+        return lanternBack(memorial, placeName(memorial.place) ?? park, t, lang);
+      },
+    }),
+    [t, lang, park],
+  );
   const [notice, setNotice] = useState('');
   const [mapOpen, setMapOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -338,7 +353,42 @@ function ParkWalk({
   if (selectedLantern) lastLanternRef.current = selectedLantern;
   const mapPresence = usePresence(mapOpen, 180);
   const charPresence = usePresence(charOpen && !mapOpen, 180);
-  const selectedPresence = usePresence(Boolean(selectedLantern && !mapOpen), 190);
+  // The close-up stays until it has played its way out, and starts afresh each time it opens.
+  const viewOpen = Boolean(selectedLantern && !mapOpen);
+  const [view, setView] = useState({ open: false, mounted: false, key: 0 });
+  if (view.open !== viewOpen) setView({ open: viewOpen, mounted: true, key: viewOpen ? view.key + 1 : view.key });
+  const [parkCovered, setParkCovered] = useState(false);
+  // One close-up scene for the whole visit, built ahead while the visitor stands still.
+  const closeup = useMemo<CloseupHolder>(() => ({ current: null }), []);
+  const firstLantern = lanterns[0];
+  useEffect(() => {
+    if (!firstLantern) return;
+    let live = true;
+    const timer = window.setInterval(() => {
+      if (controller.player.walking || controller.flight.toLantern || document.hidden) return;
+      window.clearInterval(timer);
+      const { slug, name, photo, species } = firstLantern;
+      void import('../park/closeup.ts')
+        .then(({ prepareCloseup }) =>
+          live
+            ? prepareCloseup(closeup, { key: slug, name, subtitle: '', back: plainBack(name), lights: 0, sampaguita: 0, photoUrl: photo, fallback: portraitUrl(species, slug) }, quality)
+            : undefined,
+        )
+        // No WebGL for a second scene: opening a lantern falls back to its photo.
+        .catch(() => undefined);
+    }, 1500);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [closeup, controller, firstLantern, quality]);
+  useEffect(
+    () => () => {
+      closeup.current?.controller.dispose();
+      closeup.current = null;
+    },
+    [closeup],
+  );
   const modalLantern = selectedLantern ?? lastLanternRef.current;
 
   const player = controller.player;
@@ -441,7 +491,7 @@ function ParkWalk({
     <>
       <main id="main" className="park">
         <div className={charOpen ? 'park-view is-char-open' : 'park-view'}>
-          <Suspense fallback={<p className="park-wait" role="status">{t('park.loading')}</p>}>
+          <Suspense fallback={<Loading size="fill" label={t('park.loading')} />}>
             <ParkScene
               layout={layout}
               lanterns={lanterns}
@@ -452,9 +502,12 @@ function ParkWalk({
               coarse={coarse}
               selected={selected}
               flare={flare}
+              paused={parkCovered}
+              backdrop={charOpen}
               focusSlug={focusSlug}
               label={t('park.canvasLabel', { park })}
               onSelect={selectLantern}
+              backs={backs}
             />
           </Suspense>
 
@@ -563,15 +616,20 @@ function ParkWalk({
             )
           )}
 
-          {selectedPresence.present && modalLantern && (
+          {view.mounted && modalLantern && (
             <ParkLanternFullView
+              key={view.key}
               lantern={modalLantern}
               details={details}
               park={park}
               todayKinds={todayKinds}
               quality={quality}
               reducedMotion={reducedMotion}
-              presenceState={selectedPresence.state}
+              flight={controller.flight}
+              closeup={closeup}
+              closing={!viewOpen}
+              onExited={() => setView((now) => (now.open ? now : { ...now, mounted: false }))}
+              onCovered={setParkCovered}
               notice={notice}
               busyOffering={busyOffering}
               flare={flare}
@@ -588,6 +646,7 @@ function ParkWalk({
           {charPresence.present && (
             <CharacterPicker
               value={character}
+              quality={quality}
               state={charPresence.state}
               onChange={chooseCharacter}
               onClose={() => {
