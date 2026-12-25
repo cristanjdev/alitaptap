@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import { memorialPath, withLang } from '../../shared/paths.ts';
 import type { OwnPet } from '../../shared/types.ts';
 import { api, errorKey } from '../api.ts';
+import { DeleteAccount } from '../components/DeleteAccount.tsx';
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
@@ -29,6 +30,7 @@ export default function AccountPage() {
   const [signInStage, setSignInStage] = useState<SignInStage>('sign-in');
   // Just deleted on "Change memorial": said once, then dropped from history.
   const [deleted] = useState(() => (location.state as { deleted?: string } | null)?.deleted ?? null);
+  const [accountDeleted, setAccountDeleted] = useState(false);
   useEffect(() => {
     if (deleted) navigate(location.pathname, { replace: true, state: null });
   }, [deleted, navigate, location.pathname]);
@@ -106,6 +108,15 @@ export default function AccountPage() {
                     {t('account.data.download')}
                   </a>
                   <p className="account-data-note">{t('account.data.delete')}</p>
+                  <DeleteAccount
+                    email={state.email}
+                    memorials={state.pets.filter((pet) => pet.role === 'owner').length}
+                    onDeleted={() => {
+                      signInChanged();
+                      setAccountDeleted(true);
+                      setState({ status: 'signedOut' });
+                    }}
+                  />
                 </section>
               </aside>
 
@@ -216,9 +227,15 @@ export default function AccountPage() {
                       ? t('signIn.forgotTitle')
                       : t('signIn.title')}
               </h1>
+              {accountDeleted && (
+                <p className="owner-note account-deleted-note" role="status">
+                  {t('account.remove.done')}
+                </p>
+              )}
               <SignInForm
                 onStageChange={setSignInStage}
                 onSignedIn={() => {
+                  setAccountDeleted(false);
                   setSignInStage('sign-in');
                   setState({ status: 'loading' });
                 }}

@@ -128,3 +128,24 @@ export async function setPassword(env: CoreEnv, id: string, email: string, passw
   }
   return 'ok';
 }
+
+/** Removes the sign-in from Supabase Auth, and with it the profile, family links and reminders. */
+export async function deleteSignIn(env: CoreEnv, id: string): Promise<void> {
+  if (isTestMode(env)) {
+    const email = mockAccounts.get(id)?.email;
+    if (email) mockPasswords.delete(email);
+    mockAccounts.delete(id);
+    return;
+  }
+  const key = env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!key) throw new Error('Supabase is not configured: set SUPABASE_SERVICE_ROLE_KEY');
+  const response = await fetch(`${authUrl(env)}/admin/users/${id}`, {
+    method: 'DELETE',
+    headers: authHeaders(key),
+    signal: AbortSignal.timeout(8000),
+  });
+  // 404: already gone, which is what was wanted.
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`Supabase account delete failed with ${response.status}: ${(await response.text()).slice(0, 200)}`);
+  }
+}

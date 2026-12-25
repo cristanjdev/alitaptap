@@ -47,7 +47,7 @@ export default function ReviewPage() {
   };
 
   return (
-    <div className="page">
+    <div className="page page-narrow">
       <header className="page-head">
         <div>
           <h1>Review queue {q && <span className="count">{total}</span>}</h1>

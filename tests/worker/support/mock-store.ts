@@ -666,6 +666,20 @@ export class MockStore implements Store {
     return { purge: entry.photo ? photoKeys(entry.photo) : [] };
   }
 
+  async deleteAccount(user: string): Promise<Purge & { slugs: string[] }> {
+    const slugs = [...this.pets.values()].filter((entry) => entry.owner === user).map((entry) => entry.pet.slug);
+    const purge: string[] = [];
+    for (const slug of slugs) {
+      const gone = await this.deleteMemorial(user, slug);
+      if (gone !== 'not_found') purge.push(...gone.purge);
+    }
+    for (const [slug, entry] of this.pets) {
+      this.dropReminders(slug, user);
+      entry.family = entry.family.filter((member) => member.user !== user);
+    }
+    return { purge, slugs };
+  }
+
   async hideMessage(user: string, messageId: string): Promise<boolean> {
     for (const entry of this.pets.values()) {
       if (!this.isFamily(entry, user)) continue;

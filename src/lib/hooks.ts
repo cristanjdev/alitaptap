@@ -15,9 +15,12 @@ const reduced = mediaQuery('(prefers-reduced-motion: reduce)');
 const coarse = mediaQuery('(pointer: coarse)');
 const narrow = mediaQuery('(max-width: 899px)');
 
-export const useReducedMotion = (): boolean => useSyncExternalStore(reduced.subscribe, reduced.get);
-export const useCoarsePointer = (): boolean => useSyncExternalStore(coarse.subscribe, coarse.get);
-export const useNarrow = (): boolean => useSyncExternalStore(narrow.subscribe, narrow.get);
+// Drawn without a browser (the page tests), every one of these is off.
+const off = () => false;
+
+export const useReducedMotion = (): boolean => useSyncExternalStore(reduced.subscribe, reduced.get, off);
+export const useCoarsePointer = (): boolean => useSyncExternalStore(coarse.subscribe, coarse.get, off);
+export const useNarrow = (): boolean => useSyncExternalStore(narrow.subscribe, narrow.get, off);
 
 /**
  * Keeps an overlay, popover, menu, or dialog mounted during its closing animation so both

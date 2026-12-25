@@ -19,7 +19,7 @@ import { createMemorial } from './make.ts';
 import { acceptInvite, familyList, inviteFamily, leaveFamily, readInvite, removeFamily, TOKEN_PATTERN } from './family.ts';
 import { moderateText } from './moderation.ts';
 import { devRunReminders, exampleEmail, readReminder, readStopLink, setReminder, stopFromLink } from './reminders.ts';
-import { deleteMemorial, editMemorial, exportData, hideMessage } from './owner.ts';
+import { deleteAccount, deleteMemorial, editMemorial, exportData, hideMessage } from './owner.ts';
 import { servePhoto } from './photos.ts';
 import { getSession, startSession, turnstileRequired, visitorId } from './session.ts';
 import { getStore, type PrivateMemorial } from './store.ts';
@@ -215,6 +215,16 @@ async function handleWrite(request: Request, env: AppEnv, path: string): Promise
     return createMemorial(request, env, user);
   }
 
+  // Checks a password, so it shares sign-in's limit for that email. Open to blocked accounts too.
+  if (path === '/api/me/delete') {
+    const user = await getUser(request, env);
+    if (!user) return apiError(401, 'sign_in_required');
+    if (!(await allow(env.WRITE_LIMITER, `u:${user.id}`)) || !(await allow(env.AUTH_LIMITER, `sign-in:${await emailKey(user.email)}`))) {
+      return apiError(429, 'slow_down');
+    }
+    return deleteAccount(request, env, user);
+  }
+
   if (path === '/api/dev/reminders') return devRunReminders(request, env);
 
   // The owner's and family's tools: all need a signed-in user. Staff tools live in the admin app.
@@ -361,7 +371,9 @@ export async function handleApi(request: Request, env: AppEnv, ctx: ExecutionCon
     // A sign-in cookie for an account the database doesn't have (one left from an old local
     // setup, or an account deleted meanwhile): sign out and ask to sign in again, keeping
     // whatever the page holds, instead of failing.
-    if (error instanceof SupabaseError && error.status === 403 && error.message.includes('unknown owner')) {
+    const unknownOwner = error instanceof SupabaseError && error.status === 403 && error.message.includes('unknown owner');
+    const unknownUser = error instanceof SupabaseError && error.status === 409 && error.message.includes('Key (user_id)=');
+    if (unknownOwner || unknownUser) {
       return json({ error: 'sign_in_required' }, { status: 401, headers: clearSignIn(request) });
     }
     console.error('API error', request.method, path, error);

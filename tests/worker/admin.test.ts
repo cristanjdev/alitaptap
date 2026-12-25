@@ -303,6 +303,11 @@ describe('the accounts manager', () => {
     expect(list.items).toEqual([expect.objectContaining({ email: 'a•••@example.com', blocked: false, memorials: 1 })]);
     expect(JSON.stringify(list)).not.toContain(email);
     const id = list.items[0]!.id;
+    // Part of an address finds nothing, so a masked one can't be worked out bit by bit.
+    for (const part of ['accounts-owner', '@example.com', email.slice(0, -1)]) {
+      expect(((await admin.call(`/api/accounts?q=${encodeURIComponent(part)}`)).body as Page<AdminAccountRow>).items).toEqual([]);
+    }
+    expect(((await admin.call(`/api/accounts?q=${id}`)).body as Page<AdminAccountRow>).items).toHaveLength(1);
 
     const detail = (await admin.call(`/api/accounts/${id}`)).body as AdminAccount;
     expect(detail).toMatchObject({ email: 'a•••@example.com', blocked: null, memorials: [{ name: 'Ari' }] });

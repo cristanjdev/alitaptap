@@ -213,7 +213,7 @@ export class MockStaffStore extends MockStore implements StaffStore {
     const pets = [...this.pets.values()];
     const all = [...mockAccounts]
       .map(([id, a]) => ({ id, ...a }))
-      .filter((a) => !term || a.email.includes(term) || a.id === term)
+      .filter((a) => !term || a.email === term || a.id === term)
       .filter((a) => f.blocked === null || this.blocked.has(a.id) === f.blocked)
       .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
       .filter((a) => !f.before || a.createdAt < f.before.at || (a.createdAt === f.before.at && a.id < f.before.id));

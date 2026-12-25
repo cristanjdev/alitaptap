@@ -161,14 +161,26 @@ function AllParks({ layout, lanternCounts }: { layout: ParkLayout | null; lanter
         {layout === 'province' && (
           <>
             <p className="muted">{t('home.allParksIntro')}</p>
-            <input
-              type="search"
-              className="all-parks-filter"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t('home.filterParks')}
-              aria-label={t('home.filterParksLabel')}
-            />
+            <label className="all-parks-search">
+              <Icon name="search" size={16} />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t('home.filterParks')}
+                aria-label={t('home.filterParksLabel')}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="all-parks-clear"
+                  onClick={() => setQuery('')}
+                  aria-label={t('home.clearFilter')}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              )}
+            </label>
           </>
         )}
       </div>

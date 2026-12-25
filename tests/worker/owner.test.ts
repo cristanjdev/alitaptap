@@ -9,7 +9,7 @@ import type {
   OwnPet,
 } from '../../shared/types.ts';
 import { base32Decode, base32Encode, checkTotp, totpAt } from '../../worker/totp.ts';
-import { Browser, fullPhoto, jpeg, memorialForm, ORIGIN } from './helpers.ts';
+import { Browser, fullPhoto, jpeg, memorialForm, ORIGIN, PASSWORD } from './helpers.ts';
 
 const PET = { name: 'Kulot', species: 'aspin', place: 'batanes', passed: '2026-12-07' };
 
@@ -205,5 +205,56 @@ describe('hiding a message and exporting', () => {
       ['Salamat sa lahat.', 'visible'],
     ]);
     expect(JSON.stringify(data)).not.toMatch(/visitor/i);
+  });
+});
+
+describe('deleting an account', () => {
+  const remove = (browser: Browser, password: unknown) => browser.call('/api/me/delete', { method: 'POST', json: { password } });
+
+  it('needs the password, then takes every memorial, photo and the sign-in with it', async () => {
+    const owner = new Browser();
+    await owner.signIn('goodbye@example.com');
+    const first = await make(owner);
+    const second = await make(owner, { ...PET, name: 'Isa Pa' });
+    const photo = (await read(owner, first.slug)).photo!;
+    const other = new Browser();
+    await other.signIn('staying@example.com');
+    const kept = await make(other);
+
+    expect((await remove(new Browser(), PASSWORD)).status).toBe(401);
+    for (const wrong of ['not my password', '', undefined]) {
+      expect(await remove(owner, wrong)).toMatchObject({ status: 400, body: { error: 'bad_password' } });
+    }
+    expect((await owner.call(`/api/memorials/${first.slug}`)).status).toBe(200);
+
+    expect(await remove(owner, PASSWORD)).toMatchObject({ status: 200, body: { ok: true } });
+    expect((await owner.call('/api/me')).body).toEqual({ user: null });
+    expect(owner.cookies.has('alt_u')).toBe(false);
+    expect(owner.cookies.has('alt_in')).toBe(false);
+    for (const slug of [first.slug, second.slug]) expect((await other.call(`/api/memorials/${slug}`)).status).toBe(404);
+    expect((await other.call(photo.small!)).status).toBe(404);
+    expect((await other.call(`/api/memorials/${kept.slug}`)).status).toBe(200);
+    const back = await owner.call('/api/auth/sign-in', { method: 'POST', json: { email: 'goodbye@example.com', password: PASSWORD } });
+    expect(back).toMatchObject({ status: 400, body: { error: 'bad_password' } });
+  });
+
+  it('leaves other people’s memorials: family access ends with the account', async () => {
+    const owner = new Browser();
+    await owner.signIn('host@example.com');
+    const made = await make(owner, { ...PET, visibility: 'family' });
+    const kin = new Browser();
+    await kin.signIn('kin-leaving@example.com');
+    const invite = (await owner.call(`/api/memorials/${made.slug}/family`, { method: 'POST', json: { email: 'kin-leaving@example.com' } })).body as { link: string };
+    expect((await kin.call(`/api/invites/${invite.link.split('/invite/')[1]}/accept`, { method: 'POST' })).status).toBe(200);
+    expect((await remove(kin, PASSWORD)).status).toBe(200);
+    expect(((await owner.call(`/api/memorials/${made.slug}/family`)).body as { members: unknown[] }).members).toEqual([]);
+    expect((await owner.call(`/api/memorials/${made.slug}`)).status).toBe(200);
+  });
+
+  it('is refused from another site', async () => {
+    const owner = new Browser();
+    await owner.signIn('elsewhere@example.com');
+    const answer = await owner.call('/api/me/delete', { method: 'POST', json: { password: PASSWORD }, origin: 'https://evil.example' });
+    expect(answer.status).toBe(403);
   });
 });

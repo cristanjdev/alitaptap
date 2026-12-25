@@ -9,8 +9,9 @@ import type {
 } from '../../shared/admin.ts';
 import type { ParkLayout, ParkList, ReportTarget, ReviewDecision, ReviewQueue, Visibility } from '../../shared/types.ts';
 import type { CoreEnv } from '../../worker/env.ts';
+import { deleteSignIn } from '../../worker/passwords.ts';
 import type { Purge } from '../../worker/store.ts';
-import { SupabaseError, SupabaseStore } from '../../worker/supabase-store.ts';
+import { SupabaseStore } from '../../worker/supabase-store.ts';
 import type { Actor } from './staff.ts';
 
 /**
@@ -160,15 +161,8 @@ class SupabaseStaffStore extends SupabaseStore implements StaffStore {
   }
 
   /** Supabase Auth's admin API: removes the sign-in, and with it the profile, family links and reminders. */
-  async deleteSignIn(id: string) {
-    const url = this.env.SUPABASE_URL?.replace(/\/+$/, '');
-    const key = this.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!url || !key) throw new Error('Supabase is not configured');
-    const headers: Record<string, string> = { apikey: key };
-    if (key.startsWith('eyJ')) headers.Authorization = `Bearer ${key}`;
-    const response = await fetch(`${url}/auth/v1/admin/users/${id}`, { method: 'DELETE', headers, signal: AbortSignal.timeout(8000) });
-    // 404: already gone, which is what was wanted.
-    if (!response.ok && response.status !== 404) throw new SupabaseError('auth.admin.deleteUser', response.status, await response.text());
+  deleteSignIn(id: string) {
+    return deleteSignIn(this.env, id);
   }
 
   queue() {

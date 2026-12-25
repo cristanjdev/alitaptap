@@ -96,43 +96,37 @@ function Shell() {
   return (
     <div className="shell">
       <a className="skip" href="#main">Skip to content</a>
-      <aside className="sidebar">
-        <div className="sidebar-head">
+      <header className="topbar">
+        <div className="topbar-inner">
           <div className="brand">
-            <img src="/favicon.svg" alt="" width={28} height={28} />
+            <img src="/favicon.svg" alt="" width={32} height={32} />
             <span>
               Alitaptap <strong>admin</strong>
             </span>
           </div>
-          <div className="sidebar-mobile-me">
-            <span className="me-role">{roleLabel}</span>
-            <button type="button" className="btn btn-small sidebar-signout" onClick={signOut}>
+          <nav className="topnav" aria-label="Admin">
+            <ul>
+              {NAV.filter((item) => can(staff.role, item.area)).map((item) => (
+                <li key={item.to}>
+                  <NavLink to={item.to} end={item.to === '/'}>
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <div className="me">
+            <div className="me-who">
+              <span className="me-email" title={staff.email}>{staff.email}</span>
+              <span className="me-role">{roleLabel}</span>
+            </div>
+            <button type="button" className="btn btn-small" onClick={signOut}>
               Sign out
             </button>
           </div>
         </div>
-        <nav aria-label="Admin">
-          <ul>
-            {NAV.filter((item) => can(staff.role, item.area)).map((item) => (
-              <li key={item.to}>
-                <NavLink to={item.to} end={item.to === '/'}>
-                  {item.icon}
-                  <span>{item.label}</span>
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <div className="me">
-          <p className="me-email" title={staff.email}>{staff.email}</p>
-          <div className="me-foot">
-            <span className="me-role">{roleLabel}</span>
-            <button type="button" className="btn btn-small sidebar-signout" onClick={signOut}>
-              Sign out
-            </button>
-          </div>
-        </div>
-      </aside>
+      </header>
       <main id="main" className="content" tabIndex={-1}>
         <Outlet />
       </main>
@@ -163,7 +157,7 @@ function Crash() {
 
 function NotFound() {
   return (
-    <div className="page">
+    <div className="page page-missing">
       <h1>Not found</h1>
       <p>
         <NavLink to="/">Back to the start</NavLink>

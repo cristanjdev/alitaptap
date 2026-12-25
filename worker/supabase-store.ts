@@ -46,9 +46,15 @@ export class SupabaseError extends Error {
 type NotFound = { error: 'not_found' };
 
 /**
+ * How long to wait for the database. Longer than the 8 seconds Supabase gives a statement, so
+ * a slow write has normally been cancelled there before we say it failed.
+ */
+const TIMEOUT_MS = 10_000;
+
+/**
  * Calls the database functions in supabase/migrations/*.sql through
- * Supabase's REST API. Reads use the anon key, writes the service-role key. Not yet run
- * against a live project: the SQL itself is tested in tests/db.test.ts.
+ * Supabase's REST API. Reads use the anon key, writes the service-role key. The SQL itself is
+ * tested in tests/db.test.ts.
  */
 export class SupabaseStore implements Store {
   protected readonly env: CoreEnv;
@@ -72,6 +78,7 @@ export class SupabaseStore implements Store {
       method: 'POST',
       headers,
       body: JSON.stringify(args),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!response.ok) throw new SupabaseError(fn, response.status, await response.text());
     return (await response.json()) as T;
@@ -177,6 +184,10 @@ export class SupabaseStore implements Store {
   async deleteMemorial(owner: string, slug: string) {
     const result = await this.rpc<Purge | NotFound>('delete_memorial', { p_owner: owner, p_slug: slug }, true);
     return 'error' in result ? 'not_found' : result;
+  }
+
+  deleteAccount(user: string) {
+    return this.rpc<Purge & { slugs: string[] }>('delete_account', { p_user: user }, true);
   }
 
   async hideMessage(user: string, message: string) {

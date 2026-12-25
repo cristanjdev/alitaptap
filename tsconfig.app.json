@@ -28,6 +28,7 @@
   "include": [
     "src",
     "admin/src",
-    "shared"
+    "shared",
+    "tests/pages"
   ]
 }

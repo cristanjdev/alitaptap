@@ -118,6 +118,8 @@ export const api = {
   editMemorial: (slug: string, form: FormData) =>
     request<EditedMemorial>(`/api/memorials/${enc(slug)}/edit`, { method: 'POST', body: form }),
   deleteMemorial: (slug: string) => request<{ ok: true }>(`/api/memorials/${enc(slug)}/delete`, { method: 'POST' }),
+  deleteAccount: (password: string) =>
+    request<{ ok: true }>('/api/me/delete', { method: 'POST', body: JSON.stringify({ password }) }),
   hideMessage: (id: string) => request<{ ok: true }>(`/api/messages/${enc(id)}/hide`, { method: 'POST' }),
 
   family: (slug: string) => request<{ members: FamilyMember[] }>(`/api/memorials/${enc(slug)}/family`),

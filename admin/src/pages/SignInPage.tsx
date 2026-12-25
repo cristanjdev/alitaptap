@@ -20,8 +20,8 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (staff: Staff) 
   return (
     <main className="signin">
       <div className="signin-card">
-        <div className="brand">
-          <img src="/favicon.svg" alt="" width={32} height={32} />
+        <div className="brand signin-brand">
+          <img src="/favicon.svg" alt="" width={56} height={56} />
           <span>
             Alitaptap <strong>admin</strong>
           </span>

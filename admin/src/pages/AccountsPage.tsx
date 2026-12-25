@@ -5,8 +5,8 @@ import { api } from '../api.ts';
 import { ErrorNote, formatDate, formatDateTime, formatNumber, useMore, useTitle } from '../lib.tsx';
 
 /**
- * Accounts, newest first. Addresses show masked; searching by a full address finds that
- * account without showing anyone else's.
+ * Accounts, newest first. Addresses show masked; the search takes a whole address or an
+ * account id, so a masked address can't be guessed letter by letter.
  */
 export default function AccountsPage() {
   useTitle('Accounts');
@@ -55,7 +55,7 @@ export default function AccountsPage() {
         <div className="filters filters-2">
           <div className="field">
             <label className="label" htmlFor={ids.q}>Search</label>
-            <input id={ids.q} type="search" placeholder="Email address, or part of one" value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={120} />
+            <input id={ids.q} type="search" placeholder="Full email address or account id" value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={120} />
           </div>
           <div className="field">
             <label className="label" htmlFor={ids.blocked}>Show</label>
@@ -101,7 +101,9 @@ export default function AccountsPage() {
             ))}
           </tbody>
         </table>
-        {!list.loading && list.items.length === 0 && <p className="empty">No accounts match.</p>}
+        {!list.loading && list.items.length === 0 && <p className="empty">
+            {q ? 'No account has exactly this email address or id.' : 'No accounts match.'}
+          </p>}
       </div>
       <div className="list-foot">
         {list.loading && <p className="muted" role="status">Loading…</p>}

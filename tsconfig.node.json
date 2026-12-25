@@ -31,6 +31,7 @@
     "admin/vite.config.ts"
   ],
   "exclude": [
-    "tests/worker"
+    "tests/worker",
+    "tests/pages"
   ]
 }

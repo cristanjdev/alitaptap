@@ -99,6 +99,11 @@ export interface Store {
   ): Promise<(EditedMemorial & Purge) | 'not_found'>;
   /** Deletes the memorial and everything on it, for good. */
   deleteMemorial(owner: string, slug: string): Promise<Purge | 'not_found'>;
+  /**
+   * Deletes everything the user made, their family links and reminders, and answers with the
+   * slugs that went. The sign-in itself goes with deleteSignIn (worker/passwords.ts).
+   */
+  deleteAccount(user: string): Promise<Purge & { slugs: string[] }>;
   /** The owner or accepted family hides a message on their pet's page. False if not allowed. */
   hideMessage(user: string, message: string): Promise<boolean>;
   /** Everything the user made, with storage keys for photos. */

@@ -530,6 +530,36 @@ describe('database', () => {
         .toEqual([{ status: 'removed', pet_id: null }]);
     });
 
+    it('deletes an account: its memorials, photos, family links and reminders, and nothing of anyone else', async () => {
+      const leaving = '00000000-0000-4000-8000-0000000000a7';
+      const staying = '00000000-0000-4000-8000-0000000000a8';
+      await db.addUser(leaving);
+      await db.addUser(staying);
+      const create = (owner: string, name: string, photo: object | null) =>
+        rpc<Made>('service_role', 'public.create_memorial($1, $2::jsonb, $3, $4::jsonb)', [owner, JSON.stringify({ ...BASE, name }), false, photo && JSON.stringify(photo)]);
+      const photo = keys();
+      const mine = await create(leaving, 'Akin', { ...photo, sensitive: false, status: 'approved' });
+      const second = await create(leaving, 'Akin Din', null);
+      const theirs = await create(staying, 'Kanila', null);
+      const theirId = await petId(theirs.slug);
+      await db.rows('insert into public.family_members (pet_id, user_id, accepted_at) values ($1, $2, now())', [theirId, leaving]);
+      await rpc('service_role', 'public.set_reminder($1, $2, true, $3, $4)', [leaving, theirs.slug, 'en', 'I agree']);
+      await report(mine.slug, 'pet', null, 'false_info', VISITOR_B);
+      const mineId = await petId(mine.slug);
+
+      const gone = await rpc<{ purge: string[]; slugs: string[] }>('service_role', 'public.delete_account($1)', [leaving]);
+      expect(gone.slugs.toSorted()).toEqual([mine.slug, second.slug].toSorted());
+      expect(gone.purge.toSorted()).toEqual([photo.small, photo.large, photo.card].toSorted());
+      expect(await view(mine.slug, leaving)).toBeNull();
+      expect(await view(theirs.slug)).toMatchObject({ name: 'Kanila' });
+      expect(await db.rows('select 1 from public.reports where target_id = $1', [mineId])).toEqual([]);
+      expect(await db.rows('select 1 from public.family_members where user_id = $1', [leaving])).toEqual([]);
+      expect(await db.rows('select 1 from public.reminders where user_id = $1', [leaving])).toEqual([]);
+      // Again, as when removing the sign-in failed: nothing left, no error.
+      expect(await rpc('service_role', 'public.delete_account($1)', [leaving])).toEqual({ purge: [], slugs: [] });
+      await db.rows('delete from auth.users where id = $1', [leaving]);
+    });
+
     it('exports everything the owner made, without visitor hashes or removed messages', async () => {
       const made = await make({ name: 'Export Me', story: 'Our first dog.' }, false, { ...keys(), sensitive: false, status: 'approved' });
       await message(made.slug, 'Miss you');
@@ -631,6 +661,7 @@ describe('database', () => {
       [`public.update_memorial('${DEMO_OWNER}', '${BANTAY}', '{}'::jsonb, false, null)`],
       [`public.delete_memorial('${DEMO_OWNER}', '${BANTAY}')`],
       [`public.export_for('${DEMO_OWNER}')`],
+      [`public.delete_account('${DEMO_OWNER}')`],
       ['public.review_queue()'],
       [`public.review_item('${DEMO_OWNER}', 'pet', '${STRANGER}', 'keep')`],
     ])('is closed to visitors: %s', async (call) => {
@@ -1020,6 +1051,10 @@ describe('database', () => {
       type Accounts = { items: { id: string; email: string; memorials: number }[] };
       const list = await rpc<Accounts>('service_role', `public.admin_accounts(p_query => 'owner.person@gmail.com')`);
       expect(list.items).toEqual([expect.objectContaining({ id: OWNER, email: 'o•••@gmail.com' })]);
+      const find = async (query: string) => (await rpc<Accounts>('service_role', 'public.admin_accounts(p_query => $1)', [query])).items.map((a) => a.id);
+      expect(await find(' Owner.Person@GMAIL.com ')).toEqual([OWNER]);
+      expect(await find(OWNER)).toEqual([OWNER]);
+      for (const part of ['owner.person', '@gmail.com', 'owner.person@gmail.co']) expect(await find(part)).toEqual([]);
       await expect(rpc('service_role', `public.admin_reveal_email($1::jsonb, $2::uuid, '')`, [actor(SUPER), OWNER])).rejects.toThrow(/reason/);
       expect(await rpc('service_role', `public.admin_reveal_email($1::jsonb, $2::uuid, 'reply')`, [actor(SUPER), OWNER])).toEqual({ email: 'owner.person@gmail.com' });
       expect(await lastAudit()).toMatchObject({ action: 'account.reveal_email', target_id: OWNER, details: { reason: 'reply' } });

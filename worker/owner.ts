@@ -1,9 +1,10 @@
 import { manilaDay } from '../shared/dates.ts';
 import { checkDraft, draftText } from '../shared/memorial-form.ts';
-import type { User } from './auth.ts';
+import { clearSignIn, type User } from './auth.ts';
 import { isTestMode, photoUrl, type AppEnv } from './env.ts';
-import { apiError, json } from './http.ts';
+import { apiError, json, readJson } from './http.ts';
 import { moderateImage, moderateText, type ModerationResult } from './moderation.ts';
+import { checkPassword, deleteSignIn } from './passwords.ts';
 import { deleteKeys, photosConfigured, readPhotoFiles, readUploadForm, storeCard, storePhotos } from './photos.ts';
 import { getStore, type PhotoChange } from './store.ts';
 
@@ -105,6 +106,34 @@ export async function deleteMemorial(request: Request, env: AppEnv, user: User, 
   );
   await forgetCached(env, origin, slug);
   return json({ ok: true });
+}
+
+/**
+ * POST /api/me/delete {password}: the account, every memorial it made and their photos, for
+ * good. The password is asked again, so a phone left signed in is not enough.
+ */
+export async function deleteAccount(request: Request, env: AppEnv, user: User): Promise<Response> {
+  const body = await readJson(request);
+  const checked = await checkPassword(env, user.email, typeof body.password === 'string' ? body.password : '');
+  if (checked === 'slow_down') return apiError(429, 'slow_down');
+  if (checked === 'unavailable') return apiError(502, 'auth_unavailable');
+  // A different id: the address has a newer account, and this sign-in is left from the old one.
+  if (checked === 'bad_password' || checked.id !== user.id) return apiError(400, 'bad_password');
+
+  const { purge, slugs } = await getStore(env).deleteAccount(user.id);
+  const origin = new URL(request.url).origin;
+  await deleteKeys(env, purge, origin).catch((error: unknown) =>
+    console.error('Photo files left behind after deleting an account', purge, error),
+  );
+  await Promise.all(slugs.map((slug) => forgetCached(env, origin, slug)));
+  try {
+    await deleteSignIn(env, user.id);
+  } catch (error) {
+    // Still signed in, so trying again finishes it.
+    console.error('Account data deleted but the sign-in remains', user.id, error);
+    return apiError(502, 'sign_in_left');
+  }
+  return json({ ok: true }, { headers: clearSignIn(request) });
 }
 
 /** POST /api/messages/:id/hide: the owner hides a message on their pet's page at once. */

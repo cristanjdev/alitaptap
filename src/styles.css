@@ -2537,20 +2537,7 @@ button.pet-row-name:hover {
   overflow: hidden;
 }
 
-/* Dissolve the bottom of the sea and graticule lines seamlessly into .all-parks (#0a2331). */
-.home-hero::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 112px;
-  background: linear-gradient(to bottom, rgba(10, 35, 49, 0) 0%, #0a2331 100%);
-  pointer-events: none;
-  z-index: 1;
-}
-
-/* Soft seamless dusk shade melting from the left edge into the sea (leaves the sunset horizon untouched). */
+/* Soft seamless dusk shade melting from the left edge across the full hero height (including behind the header). */
 .home-hero-fade {
   position: absolute;
   inset: 0;
@@ -2558,13 +2545,11 @@ button.pet-row-name:hover {
   pointer-events: none;
   background: linear-gradient(
     90deg,
-    rgba(6, 21, 30, 0.86) 0%,
-    rgba(6, 21, 30, 0.62) 24%,
-    rgba(6, 21, 30, 0.24) 40%,
+    rgba(6, 21, 30, 0.94) 0%,
+    rgba(6, 21, 30, 0.82) 22%,
+    rgba(6, 21, 30, 0.42) 38%,
     rgba(6, 21, 30, 0) 56%
   );
-  -webkit-mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.35) 14%, #000 26%, #000 100%);
-  mask-image: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.35) 14%, #000 26%, #000 100%);
 }
 
 /* Soft Dusk Fade Split: plain full-height left column synced with the map. */
@@ -2868,9 +2853,23 @@ button.pet-row-name:hover {
 .all-parks {
   scroll-margin-top: var(--header-h);
   padding: 64px max(36px, calc((100% - 1080px) / 2)) 84px;
-  background: linear-gradient(to bottom, #0a2331 0%, var(--cream) 220px);
+  background: var(--cream);
   color: var(--kape);
   text-align: center;
+}
+
+/* Continue the hero's bottom sea + left dusk shade seamlessly, then fade down to --cream by the region tabs. */
+.home-hero + .all-parks {
+  background:
+    linear-gradient(to bottom, rgba(8, 27, 37, 0) 0px, var(--cream) 260px),
+    linear-gradient(
+      90deg,
+      rgba(6, 21, 30, 0.94) 0%,
+      rgba(6, 21, 30, 0.82) 22%,
+      rgba(6, 21, 30, 0.42) 38%,
+      rgba(6, 21, 30, 0) 56%
+    ),
+    #0a2331;
 }
 
 .all-parks-head {
@@ -2895,63 +2894,109 @@ button.pet-row-name:hover {
   color: var(--muted);
 }
 
-.all-parks-filter {
-  margin-top: 10px;
-  width: min(280px, 100%);
-  appearance: none;
-  background: transparent;
+.all-parks-search {
+  margin-top: 14px;
+  width: min(320px, 100%);
+  height: 44px;
+  padding: 0 14px 0 16px;
+  border-radius: 999px;
+  background: rgba(15, 41, 55, 0.72);
+  border: 1px solid rgba(180, 214, 224, 0.14);
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.all-parks-search:hover {
+  border-color: rgba(244, 201, 93, 0.34);
+  background: rgba(18, 49, 65, 0.85);
+}
+
+.all-parks-search:focus-within {
+  border-color: var(--gold);
+  background: #0f2937;
+  box-shadow: 0 0 0 3px rgba(244, 201, 93, 0.16);
+}
+
+.all-parks-search input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
   border: 0;
-  border-bottom: 1px solid rgba(180, 214, 224, 0.24);
-  border-radius: 0;
-  padding: 8px 4px;
-  font-size: 14.5px;
+  background: transparent;
   color: var(--kape);
-  text-align: center;
-  transition: border-color 0.16s ease;
+  font-size: 14.5px;
 }
 
-.all-parks-filter:focus {
-  border-bottom-color: var(--gold);
+.all-parks-search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
-.all-parks-filter:focus-visible {
+.all-parks-search input:focus-visible {
   outline: none;
-  border-bottom-color: var(--gold);
-  box-shadow: 0 2px 0 -1px var(--gold);
+}
+
+.all-parks-clear {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  flex: none;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.all-parks-clear:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--kape);
 }
 
 .park-tabs {
-  margin-top: 28px;
-  display: flex;
+  margin: 24px auto 0;
+  padding: 4px;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 999px;
+  background: rgba(15, 41, 55, 0.62);
+  border: 1px solid rgba(180, 214, 224, 0.12);
+  display: inline-flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 4px 28px;
-  border-bottom: 1px solid rgba(180, 214, 224, 0.14);
+  gap: 4px;
 }
 
 .park-tab {
   appearance: none;
   background: transparent;
   border: 0;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  padding: 10px 2px;
-  font-size: 14.5px;
+  border-radius: 999px;
+  min-height: 38px;
+  padding: 0 16px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--muted);
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
-  transition: color 0.14s ease, border-color 0.14s ease;
+  transition: background 0.16s ease, color 0.16s ease;
 }
 
-.park-tab:hover {
+.park-tab:hover:not(.is-active) {
   color: var(--kape);
+  background: rgba(255, 255, 255, 0.07);
 }
 
 .park-tab.is-active {
-  color: var(--kape);
-  border-bottom-color: var(--gold);
+  background: var(--gold);
+  color: var(--ink-on-gold);
+  font-weight: 600;
 }
 
 .park-tab-count {
@@ -2961,11 +3006,11 @@ button.pet-row-name:hover {
 }
 
 .park-tab.is-active .park-tab-count {
-  color: rgba(244, 201, 93, 0.82);
+  color: rgba(19, 34, 43, 0.68);
 }
 
 .park-links {
-  margin: 28px auto 0;
+  margin: 34px auto 0;
   padding: 0;
   list-style: none;
   display: grid;
@@ -2987,8 +3032,8 @@ button.pet-row-name:hover {
 
 .park-links a {
   min-height: 36px;
-  padding: 4px 12px;
-  border-radius: 9px;
+  padding: 4px 14px;
+  border-radius: 999px;
   display: inline-flex;
   align-items: baseline;
   justify-content: center;
@@ -3017,7 +3062,7 @@ button.pet-row-name:hover {
 }
 
 .all-parks-empty {
-  margin: 32px 0 8px;
+  margin: 34px 0 8px;
   text-align: center;
   font-size: 14.5px;
   color: var(--muted);
@@ -3030,26 +3075,36 @@ button.pet-row-name:hover {
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 680px) {
   .park-tabs {
-    margin-top: 22px;
-    gap: 2px 18px;
+    margin-top: 20px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    gap: 6px;
   }
 
   .park-tab {
-    font-size: 14px;
-    padding: 9px 2px;
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 13.5px;
+    background: rgba(15, 41, 55, 0.62);
+  }
+
+  .park-tab:hover:not(.is-active) {
+    background: var(--pearl);
   }
 
   .park-links {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px 12px;
-    margin-top: 22px;
+    margin-top: 24px;
   }
 
   .park-links a {
     font-size: 14px;
-    padding: 4px 8px;
+    padding: 4px 10px;
   }
 }
 
@@ -12862,6 +12917,30 @@ button.pet-row-name:hover {
   line-height: 1.5;
   color: var(--muted);
   text-align: center;
+}
+
+.account-remove-btn {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+
+.account-remove-btn:hover {
+  color: var(--kape);
+}
+
+.account-remove-stays {
+  font-size: 14px;
+  color: var(--muted);
 }
 
 @media (max-width: 960px) {

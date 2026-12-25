@@ -227,9 +227,18 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
           <linearGradient id="im-sea" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stopColor="#245362" />
             <stop offset="0.14" stopColor="#194857" />
-            <stop offset="0.58" stopColor="#123A49" />
+            <stop offset="0.54" stopColor="#123A49" />
+            <stop offset="0.88" stopColor="#0A2331" />
             <stop offset="1" stopColor="#0A2331" />
           </linearGradient>
+          <linearGradient id="im-graticule-fade-grad" x1="0" y1="650" x2="0" y2="748" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stopColor="#ffffff" stopOpacity="1" />
+            <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+          </linearGradient>
+          <mask id="im-graticule-fade">
+            <rect x="-400" y="136" width="1800" height="515" fill="#ffffff" />
+            <rect x="-400" y="650" width="1800" height="100" fill="url(#im-graticule-fade-grad)" />
+          </mask>
           <radialGradient id="im-sea-glow" cx="500" cy="445" r="460" gradientUnits="userSpaceOnUse">
             <stop offset="0" stopColor="#2E707E" stopOpacity="0.32" />
             <stop offset="0.58" stopColor="#143D4C" stopOpacity="0.08" />
@@ -317,7 +326,7 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
           ))}
 
           {/* Whisper-light nautical graticule lines for cartographic grounding. */}
-          <g stroke="#8BC4CA" strokeWidth="0.6" strokeDasharray="2 6" opacity="0.1">
+          <g stroke="#8BC4CA" strokeWidth="0.6" strokeDasharray="2 6" opacity="0.1" mask="url(#im-graticule-fade)">
             {LAT_LINES.map((y) => (
               <line key={`lat-${y}`} x1="-400" y1={y} x2="1400" y2={y} />
             ))}
