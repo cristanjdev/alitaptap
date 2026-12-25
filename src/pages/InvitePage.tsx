@@ -4,7 +4,7 @@ import { memorialPath, withLang } from '../../shared/paths.ts';
 import type { InviteInfo } from '../../shared/types.ts';
 import { ApiError, api, errorKey } from '../api.ts';
 import { Footer } from '../components/Header.tsx';
-import { Loading } from '../components/Loading.tsx';
+import { PageLoading } from '../components/Loading.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { SignInForm } from '../components/SignInForm.tsx';
 import { useT } from '../i18n.ts';
@@ -69,7 +69,7 @@ export default function InvitePage() {
   return (
     <div className="page-light">
       <main id="main" className="page-narrow invite-page">
-        {state.status === 'loading' && <Loading />}
+        {state.status === 'loading' && <PageLoading />}
         {state.status === 'missing' && (
           <div className="notice">
             <h1>{t('invite.missing.title')}</h1>

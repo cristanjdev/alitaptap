@@ -10,7 +10,7 @@ import { Dialog } from '../components/Dialog.tsx';
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
-import { Loading } from '../components/Loading.tsx';
+import { PageLoading } from '../components/Loading.tsx';
 import { MadePanel } from '../components/MadePanel.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { QrDialog } from '../components/QrDialog.tsx';
@@ -83,7 +83,7 @@ export default function MemorialPage() {
   return (
     <div className="page-dusk-shrine">
       <main id="main" className="page-narrow">
-        {state.status === 'loading' && <Loading />}
+        {state.status === 'loading' && <PageLoading />}
         {state.status === 'private' && (
           <Notice title={t('memorial.private.title')} body={t('memorial.private.body')} />
         )}

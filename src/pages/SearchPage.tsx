@@ -44,6 +44,8 @@ export default function SearchPage() {
                 <input
                   id="search-q"
                   type="search"
+                  // Ready to type when you come from the menu; not over results you are reading.
+                  autoFocus={q === ''}
                   placeholder={t('home.findPlaceholder')}
                   value={draft}
                   maxLength={40}

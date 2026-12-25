@@ -3,7 +3,7 @@ import { Outlet, useLocation, useNavigate, useNavigation } from 'react-router';
 import { stripLang, withLang } from '../../shared/paths.ts';
 import { rememberedLang, useT } from '../i18n.ts';
 import { Header } from './Header.tsx';
-import { LoadingPage } from './Loading.tsx';
+import { LoadingPage, LoadingScreen } from './Loading.tsx';
 
 /** Pages on the dark 3D dusk world (home map, island parks, memorial shrines) use the dark header. */
 function isDarkPage(path: string): boolean {
@@ -58,6 +58,7 @@ export function Layout() {
       <a className="skip-link" href="#main">{t('skip')}</a>
       <Header dark />
       {waiting ? <LoadingPage /> : <Outlet />}
+      <LoadingScreen />
     </div>
   );
 }

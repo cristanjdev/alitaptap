@@ -7,7 +7,7 @@ import { ApiError, api, errorKey } from '../api.ts';
 import { Dialog } from '../components/Dialog.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
-import { Loading } from '../components/Loading.tsx';
+import { PageLoading } from '../components/Loading.tsx';
 import { SignInForm } from '../components/SignInForm.tsx';
 import { useT } from '../i18n.ts';
 import { isSignedIn, signInChanged } from '../lib/account.ts';
@@ -76,7 +76,7 @@ function FamilyPage({ slug }: { slug: string }) {
         </main>
       ) : (
         <main id="main" className="page-narrow family-page">
-          {state.status === 'loading' && <Loading />}
+          {state.status === 'loading' && <PageLoading />}
           {state.status === 'signedOut' && (
             <section className="auth-card" aria-labelledby="family-signin-title">
               <h1 id="family-signin-title" className="page-title">{t('family.title')}</h1>

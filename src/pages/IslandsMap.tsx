@@ -5,7 +5,9 @@ import { parkIn, parkName, type ParkLayout } from '../../shared/places.ts';
 import { Icon } from '../components/Icon.tsx';
 import { useT } from '../i18n.ts';
 import { useCoarsePointer } from '../lib/hooks.ts';
-import { ISLAND_SHAPES, MAP_FIREFLIES, MOUNTAIN_RIDGES } from './ph-map-data.ts';
+import { frameMap, type MapBox } from '../lib/map-frame.ts';
+import { MapLife } from './MapLife.tsx';
+import { ISLAND_SHAPES, MOUNTAIN_RIDGES } from './ph-map-data.ts';
 
 /**
  * The home page's Philippine archipelago map at takipsilim (dusk). Uses simplified
@@ -25,25 +27,23 @@ const STARS: readonly [x: number, y: number, r: number, opacity: number][] = [
   [812, 88, 0.75, 0.28], [312, 84, 0.75, 0.26],
 ];
 
-const HORIZON_SHIMMER: readonly [x: number, y: number, w: number, opacity: number][] = [
-  [372, 139, 136, 0.42],
-  [390, 146, 102, 0.32],
-  [404, 154, 76, 0.25],
-  [386, 163, 44, 0.16],
-  [448, 165, 52, 0.16],
-  [414, 174, 58, 0.17],
-  [424, 186, 40, 0.12],
-  [432, 200, 26, 0.08],
-];
-
 const LAT_LINES = [220, 328, 436, 544, 652, 760];
 const LON_LINES = [-220, -100, 20, 140, 260, 380, 500, 620, 740, 860, 980];
+
+/** The names of the island groups: where each starts, and how wide it is. */
+const GROUP_LABELS = [
+  { name: 'LUZON', x: 536, y: 294, wide: 58 },
+  { name: 'VISAYAS', x: 646, y: 460, wide: 80 },
+  { name: 'MINDANAO', x: 566, y: 732, wide: 96 },
+];
+/** The sky as drawn has the sun at x 440; this moves it into the West Philippine Sea. */
+const SUNSET_WEST = -72;
 
 /** Where the callout points for each island-layout park: a central island of the group. */
 const PARK_LEAD: Record<string, string> = { luzon: 'luzon', visayas: 'cebu', mindanao: 'mindanao' };
 
 const ZOOMS = [1, 1.6, 2.5];
-/** Bounding region of the full archipelago (Batanes to Tawi-Tawi, Palawan to Davao) with margin. */
+/** How far a zoomed-in map can be moved: the full archipelago (Batanes to Tawi-Tawi, Palawan to Davao) with margin. */
 const FIT = { minX: 220, maxX: 780, minY: 66, maxY: 754 };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
@@ -55,16 +55,23 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
   const pill = useRef<HTMLAnchorElement>(null);
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   const dragged = useRef(false);
-  const [size, setSize] = useState({ w: 1000, h: 768 });
+  const [size, setSize] = useState<MapBox>({ w: 1000, h: 768, header: 72 });
   const [zoom, setZoom] = useState(0);
   const [panning, setPanning] = useState(false);
   const [center, setCenter] = useState<{ x: number; y: number } | null>(null);
   const [selected, setSelected] = useState('cebu');
   const [pillWidth, setPillWidth] = useState(215);
+  // The button glides from island to island, but stays with the map when that is moved or zoomed.
+  const [glides, setGlides] = useState(false);
 
   useLayoutEffect(() => {
     const element = box.current!;
-    const update = () => setSize({ w: element.clientWidth || 1, h: element.clientHeight || 1 });
+    const update = () =>
+      setSize({
+        w: element.clientWidth || 1,
+        h: element.clientHeight || 1,
+        header: Number.parseFloat(getComputedStyle(element).getPropertyValue('--header-h')) || 0,
+      });
     update();
     const observer = new ResizeObserver(update);
     observer.observe(element);
@@ -85,7 +92,10 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
     const named = PARK_LEAD[code];
     return named && group.some((shape) => shape.id === named) ? named : group.reduce((big, shape) => (shape.r > big.r ? shape : big)).id;
   };
-  const choose = (id: string) => setSelected(leadOf(id));
+  const choose = (id: string) => {
+    setGlides(true);
+    setSelected(leadOf(id));
+  };
 
   const activeId = highlight ?? selected;
   const island = ISLAND_SHAPES.find((item) => item.id === leadOf(activeId)) ?? ISLAND_SHAPES[0]!;
@@ -102,17 +112,12 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
     if (pill.current) setPillWidth(pill.current.offsetWidth);
   }, [park, lang, size.w]);
 
-  const base = Math.min(size.w / (FIT.maxX - FIT.minX), size.h / (FIT.maxY - FIT.minY), 1.14);
-  const scale = base * ZOOMS[zoom]!;
+  const frame = frameMap(size);
+  const scale = frame.scale * ZOOMS[zoom]!;
   const halfW = size.w / (2 * scale);
   const halfH = size.h / (2 * scale);
-  // On desktop full-bleed hero, frame the archipelago between center and right (~64% across)
-  // to balance the floating intro column on the left.
-  const desktopShift = size.w >= 900 && zoom === 0 ? Math.min(halfW * 0.28, 250) : 0;
-  const home = { x: 498 - desktopShift, y: 414 };
-  const minCx = Math.min(FIT.minX + 60, home.x);
-  const cx = clamp(center?.x ?? home.x, minCx, FIT.maxX - 60);
-  const cy = clamp(center?.y ?? home.y, FIT.minY + 80, FIT.maxY - 50);
+  const cx = zoom === 0 || !center ? frame.x : clamp(center.x, FIT.minX + 60, FIT.maxX - 60);
+  const cy = zoom === 0 || !center ? frame.y : clamp(center.y, FIT.minY + 80, FIT.maxY - 50);
   const left = cx - halfW;
   const top = cy - halfH;
 
@@ -152,7 +157,19 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
   const elbowX = tipX + (clearRight ? -12 : 12);
   const elbowY = tipY;
 
+  /** Whether the gold button lies over a label: then the label steps aside instead of peeking out. */
+  const underPill = (x: number, y: number, wide: number): boolean => {
+    const [labelLeft, labelTop] = [(x - left) * scale, (y - 10 - top) * scale];
+    return (
+      labelLeft < pillLeft + pillWidth + 6 &&
+      labelLeft + wide * scale > pillLeft - 6 &&
+      labelTop < pillTop + 50 &&
+      labelTop + 14 * scale > pillTop - 6
+    );
+  };
+
   const zoomTo = (next: number) => {
+    setGlides(false);
     setZoom(next);
     if (next === 0) {
       setCenter(null);
@@ -176,6 +193,7 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
       state.moved = true;
       dragged.current = true;
       setPanning(true);
+      setGlides(false);
       event.currentTarget.setPointerCapture(event.pointerId);
     }
     setCenter({
@@ -249,37 +267,9 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
             <stop offset="0.48" stopColor="#4F7A5A" stopOpacity="0" />
             <stop offset="1" stopColor="#163529" stopOpacity="0.34" />
           </linearGradient>
-          <radialGradient id="im-ff-halo">
-            <stop offset="0" stopColor="#FFECAA" stopOpacity="1" />
-            <stop offset="0.3" stopColor="#F4C95D" stopOpacity="0.58" />
-            <stop offset="0.66" stopColor="#F4C95D" stopOpacity="0.16" />
-            <stop offset="1" stopColor="#F4C95D" stopOpacity="0" />
-          </radialGradient>
           <filter id="im-label-shadow" x="-20%" y="-20%" width="140%" height="140%">
             <feDropShadow dx="0" dy="1" stdDeviation="2" floodColor="#071B26" floodOpacity="0.7" />
           </filter>
-
-          <g id="im-ff">
-            <circle r="8.2" fill="url(#im-ff-halo)" />
-            <circle r="2.6" fill="#FADC7E" opacity="0.85" />
-            <circle r="1.15" fill="#FFFDF2" />
-          </g>
-
-          {/* Subtle Filipino outrigger paraw / bangka with katig floats and warm banig-accent sail. */}
-          <g id="im-bangka">
-            <line x1="-18" y1="6.5" x2="18" y2="6.5" stroke="#8BC2C8" strokeWidth="0.9" strokeLinecap="round" opacity="0.35" />
-            <line x1="-11" y1="9.5" x2="12" y2="9.5" stroke="#8BC2C8" strokeWidth="0.7" strokeLinecap="round" opacity="0.22" />
-            <line x1="-14" y1="4.4" x2="15" y2="4.4" stroke="#CBB28A" strokeWidth="0.85" strokeLinecap="round" opacity="0.75" />
-            <line x1="-5" y1="2" x2="-7" y2="4.4" stroke="#BFA57C" strokeWidth="0.65" opacity="0.7" />
-            <line x1="5" y1="2" x2="7" y2="4.4" stroke="#BFA57C" strokeWidth="0.65" opacity="0.7" />
-            <path d="M-13 0.2 Q0 5.4 14 -0.4 Q10.5 3.6 0 4.2 Q-10 3.6 -13 0.2 Z" fill="#6E462A" />
-            <path d="M-12.5 0.2 Q0 3.6 13.5 -0.3" fill="none" stroke="#B58559" strokeWidth="0.65" />
-            <line x1="-0.5" y1="1.2" x2="-0.5" y2="-16.5" stroke="#D8C29C" strokeWidth="0.8" />
-            <path d="M-0.2 -15.5 Q9.5 -9.5 10.8 -1.8 Q4.8 -2.8 -0.2 -1.6 Z" fill="#F3EDE2" opacity="0.94" />
-            <path d="M-0.2 -6.2 Q5.4 -5.8 10.2 -4.2 L10.5 -2.8 Q5.2 -4.2 -0.2 -4.7 Z" fill="#E8833A" opacity="0.72" />
-            <path d="M-0.9 -12.8 Q-6.2 -7.6 -7.2 -1.8 Q-3.6 -2.4 -0.9 -1.5 Z" fill="#E6DAC4" opacity="0.82" />
-            <circle cx="-11.2" cy="-0.8" r="1.1" fill="#FFE8A3" />
-          </g>
 
           {ISLAND_SHAPES.map((item) => (
             <path key={item.id} id={`im-${item.id}`} d={item.d} />
@@ -294,36 +284,35 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
 
         {/* Twilight sky, horizon sunset bloom, stars, sea, graticule and subtle compass. */}
         <g aria-hidden="true">
-          <rect x="-1400" y="-900" width="3800" height="902" fill="#091E2C" />
-          <rect x="-1400" y="0" width="3800" height="136" fill="url(#im-sky)" />
-          <rect x="-1400" y="134" width="3800" height="680" fill="url(#im-sea)" />
-          <rect x="-1400" y="812" width="3800" height="900" fill="#0A2331" />
-          <ellipse cx="440" cy="134" rx="460" ry="118" fill="url(#im-sunset)" />
-          <rect x="-1400" y="134" width="3800" height="1000" fill="url(#im-sea-glow)" />
+          {/* The sky ends just under the header, or in a strip on a phone; the sun sets in the west,
+              left of the northern islands, so its light doesn't lie across them. */}
+          <g transform={`translate(${SUNSET_WEST} ${frame.sky.toFixed(1)})`}>
+            <rect x="-1400" y="-900" width="3800" height="902" fill="#091E2C" />
+            <rect x="-1400" y="0" width="3800" height="136" fill="url(#im-sky)" />
+            <rect x="-1400" y="134" width="3800" height="680" fill="url(#im-sea)" />
+            <rect x="-1400" y="812" width="3800" height="900" fill="#0A2331" />
+            <ellipse cx="440" cy="134" rx="460" ry="118" fill="url(#im-sunset)" />
 
-          {/* Soft wispy dusk cloud strata hugging the twilight horizon. */}
-          <g fill="#F4BC82" opacity="0.16">
-            <rect x="65" y="102" width="168" height="4.5" rx="2.25" />
-            <rect x="120" y="111" width="112" height="3" rx="1.5" />
-            <rect x="295" y="96" width="132" height="3.5" rx="1.75" />
-            <rect x="358" y="116" width="196" height="4" rx="2" opacity="0.85" />
-            <rect x="645" y="99" width="184" height="4" rx="2" />
-            <rect x="708" y="109" width="108" height="3" rx="1.5" />
-            <rect x="-60" y="113" width="140" height="3" rx="1.5" />
-            <rect x="880" y="115" width="160" height="3" rx="1.5" />
-          </g>
+            {/* Soft wispy dusk cloud strata hugging the twilight horizon. */}
+            <g fill="#F4BC82" opacity="0.16">
+              <rect x="65" y="102" width="168" height="4.5" rx="2.25" />
+              <rect x="120" y="111" width="112" height="3" rx="1.5" />
+              <rect x="295" y="96" width="132" height="3.5" rx="1.75" />
+              <rect x="358" y="116" width="196" height="4" rx="2" opacity="0.85" />
+              <rect x="645" y="99" width="184" height="4" rx="2" />
+              <rect x="708" y="109" width="108" height="3" rx="1.5" />
+              <rect x="-60" y="113" width="140" height="3" rx="1.5" />
+              <rect x="880" y="115" width="160" height="3" rx="1.5" />
+            </g>
 
-          {/* Soft horizon kiss and calm water shimmer below the dusk glow. */}
-          <line x1="-1400" y1="134.5" x2="2400" y2="134.5" stroke="#F8D296" strokeWidth="1" opacity="0.42" />
-          <g fill="#F6C886">
-            {HORIZON_SHIMMER.map(([x, y, w, opacity]) => (
-              <rect key={`${x},${y}`} x={x} y={y} width={w} height="1.6" rx="0.8" opacity={opacity} />
+            {/* Soft horizon kiss. The shimmer below it, the boats and the fireflies are in MapLife. */}
+            <line x1="-1400" y1="134.5" x2="2400" y2="134.5" stroke="#F8D296" strokeWidth="1" opacity="0.42" />
+
+            {STARS.map(([x, y, r, opacity]) => (
+              <circle key={`${x},${y}`} cx={x} cy={y} r={r} fill="#FFF7DC" opacity={opacity} />
             ))}
           </g>
-
-          {STARS.map(([x, y, r, opacity]) => (
-            <circle key={`${x},${y}`} cx={x} cy={y} r={r} fill="#FFF7DC" opacity={opacity} />
-          ))}
+          <rect x="-1400" y="134" width="3800" height="1000" fill="url(#im-sea-glow)" />
 
           {/* Whisper-light nautical graticule lines for cartographic grounding. */}
           <g stroke="#8BC4CA" strokeWidth="0.6" strokeDasharray="2 6" opacity="0.1" mask="url(#im-graticule-fade)">
@@ -354,11 +343,6 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
             <text x="698" y="378">Philippine Sea</text>
             <text x="442" y="592">Sulu Sea</text>
           </g>
-
-          {/* Three outrigger bangka resting across open waters. */}
-          <use href="#im-bangka" transform="translate(272 448) scale(1.12)" />
-          <use href="#im-bangka" transform="translate(692 282) scale(0.74)" />
-          <use href="#im-bangka" transform="translate(724 598) scale(0.92) scale(-1 1)" />
         </g>
 
         {/* Organic shallow-water coastal shelf contours hugging the real shoreline. */}
@@ -420,6 +404,17 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
           })}
         </g>
 
+        {/* The chosen islands rise off the water. Only this copy moves: the island that takes the
+            pointer stays where it is, so nothing flickers at its edge. */}
+        <g aria-hidden="true" pointerEvents="none" strokeLinejoin="round">
+          {ISLAND_SHAPES.map((item) => (
+            <g key={item.id} className={lit.has(item.id) ? 'island-rise on' : 'island-rise'}>
+              <use href={`#im-${item.id}`} fill="#6D4D34" />
+              <use href={`#im-${item.id}`} fill="#6A9C6D" className="island-raised" />
+            </g>
+          ))}
+        </g>
+
         {/* Directional dusk lighting and subtle mountain-range relief clipped inside coastlines. */}
         <g aria-hidden="true" pointerEvents="none" clipPath="url(#im-land-clip)">
           <rect x="300" y="140" width="390" height="600" fill="url(#im-land-shade)" />
@@ -433,29 +428,24 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
           </g>
         </g>
 
-        {/* Crisp shoreline highlight on the currently highlighted island so it lifts gently off the map. */}
+        {/* Crisp shoreline highlight on the raised islands. */}
         <g fill="none" stroke="#F4C95D" strokeWidth="1.35" strokeLinejoin="round" pointerEvents="none" aria-hidden="true">
-          {[...lit].map((id) => (
-            <use key={id} href={`#im-${id}`} />
+          {ISLAND_SHAPES.map((item) => (
+            <use key={item.id} href={`#im-${item.id}`} className={lit.has(item.id) ? 'island-raised on' : 'island-raised'} />
           ))}
         </g>
 
-        {/* Fireflies anchored at real cities and towns across the archipelago. */}
         <g aria-hidden="true" pointerEvents="none">
-          {MAP_FIREFLIES.map((firefly, index) => (
-            <g key={index} transform={`translate(${firefly.x} ${firefly.y}) scale(${firefly.scale})`}>
-              <use href="#im-ff" className={firefly.twinkle === 'a' ? 'tw' : firefly.twinkle ? `tw ${firefly.twinkle}` : undefined} />
-            </g>
-          ))}
-
           {/* Selection focus ring and angled leader line to the golden callout pill. */}
           {/* One island's ring in the province layout; a whole island group is lit instead. */}
           {lit.size === 1 && (
-            <circle cx={island.cx} cy={island.cy} r={island.r} fill="#F4C95D" fillOpacity="0.09" stroke="#F4C95D" strokeWidth="1.25" strokeDasharray="3.2 2.8" />
+            <circle key={`${island.id}-ring`} className="map-leader" cx={island.cx} cy={island.cy} r={island.r} fill="#F4C95D" fillOpacity="0.09" stroke="#F4C95D" strokeWidth="1.25" strokeDasharray="3.2 2.8" />
           )}
           {showLeader && (
             <>
               <path
+                key={island.id}
+                className="map-leader"
                 d={`M${lineStartX.toFixed(1)} ${lineStartY.toFixed(1)} L${elbowX.toFixed(1)} ${elbowY.toFixed(1)} L${tipX.toFixed(1)} ${tipY.toFixed(1)}`}
                 fill="none"
                 stroke="#F4C95D"
@@ -463,20 +453,21 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
-              <circle cx={tipX} cy={tipY} r="2.3" fill="#F4C95D" />
+              <circle key={`${island.id}-tip`} className="map-leader" cx={tipX} cy={tipY} r="2.3" fill="#F4C95D" />
             </>
           )}
 
           {/* Archipelago group labels. */}
           <g fill="#FBF8F2" opacity="0.9" className="island-labels" filter="url(#im-label-shadow)">
-            <text x="536" y="294">LUZON</text>
-            <text x="646" y="460">VISAYAS</text>
-            <text x="614" y="732" textAnchor="middle">MINDANAO</text>
+            {GROUP_LABELS.map(({ name, x, y, wide }) => (
+              <text key={name} x={x} y={y} className={underPill(x, y, wide) ? 'covered' : undefined}>{name}</text>
+            ))}
           </g>
         </g>
       </svg>
+      <MapLife view={{ left, top, width: 2 * halfW, height: 2 * halfH, sky: frame.sky, west: SUNSET_WEST }} />
 
-      <Link ref={pill} to={path} className="walk-pill" style={{ left: pillLeft, top: pillTop }}>
+      <Link ref={pill} to={path} className={glides ? 'walk-pill glides' : 'walk-pill'} style={{ left: pillLeft, top: pillTop }}>
         {t('home.walkIn', { park })}
         <Icon name="forward" size={18} />
       </Link>

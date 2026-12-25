@@ -209,18 +209,17 @@ textarea::placeholder {
 
 /* ---------- Header and footer ---------- */
 
-/* Unified Dusk Island header with dark frosted-glass inline search. */
+/* The logo alone on the left, everything else together on the right. */
 .site-header {
+  position: relative;
+  z-index: 30;
   min-height: var(--header-h);
   padding: 14px 36px;
   display: flex;
-  flex-wrap: nowrap;
   align-items: center;
-  gap: 12px 20px;
+  gap: 20px;
   background: linear-gradient(180deg, #071923 0%, #091f2c 100%);
   color: var(--kape);
-  border-bottom: 1px solid rgba(180, 214, 224, 0.11);
-  transition: background 240ms ease, border-color 240ms ease, box-shadow 240ms ease, backdrop-filter 240ms ease;
 }
 
 /* On the Home islands view, float transparently over the sunset sky and fade smoothly on scroll. */
@@ -232,8 +231,6 @@ textarea::placeholder {
   z-index: 40;
   isolation: isolate;
   background: transparent;
-  border-bottom-color: transparent;
-  box-shadow: none;
 }
 
 .site-header.is-overlay::before {
@@ -243,7 +240,6 @@ textarea::placeholder {
   z-index: -1;
   pointer-events: none;
   background: linear-gradient(180deg, rgba(7, 25, 35, 0.96) 0%, rgba(9, 31, 44, 0.96) 100%);
-  border-bottom: 1px solid rgba(180, 214, 224, 0.11);
   box-shadow: 0 8px 28px rgba(2, 10, 16, 0.38);
   backdrop-filter: blur(calc(var(--header-scroll, 0) * 12px));
   -webkit-backdrop-filter: blur(calc(var(--header-scroll, 0) * 12px));
@@ -254,9 +250,6 @@ textarea::placeholder {
 
 .site-header.is-overlay .brand,
 .site-header.is-overlay .main-nav a,
-.site-header.is-overlay .header-link,
-.site-header.is-overlay .header-search,
-.site-header.is-overlay .lang-switch,
 .site-header.is-overlay .header-round {
   transition:
     background 280ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -267,52 +260,68 @@ textarea::placeholder {
 }
 
 .site-header.is-overlay:not(.is-scrolled) .brand,
-.site-header.is-overlay:not(.is-scrolled) .main-nav a,
-.site-header.is-overlay:not(.is-scrolled) .header-link {
-  text-shadow: 0 1px 12px rgba(4, 15, 21, 0.58);
-}
-
 .site-header.is-overlay:not(.is-scrolled) .main-nav a {
-  color: rgba(245, 241, 232, 0.88);
+  text-shadow: 0 1px 10px rgba(4, 15, 21, 0.7);
 }
 
-.site-header.is-overlay:not(.is-scrolled) .main-nav a:hover,
-.site-header.is-overlay:not(.is-scrolled) .header-link:hover {
-  background: rgba(8, 27, 37, 0.34);
+.site-header.is-overlay:not(.is-scrolled) .lang-button .icon {
+  filter: drop-shadow(0 1px 5px rgba(4, 15, 21, 0.7));
 }
 
-.site-header.is-overlay:not(.is-scrolled) .main-nav a[aria-current='page'],
-.site-header.is-overlay:not(.is-scrolled) .header-link[aria-current='page'] {
-  background: rgba(8, 27, 37, 0.38);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+/* At the top of the page the row sits in the middle of the sky, which is a quarter taller than the
+   header (SKY in map-frame.ts); scrolling brings it to the middle of the dark bar. */
+@media (min-width: 900px) {
+  .site-header.is-overlay > :is(.brand, .main-nav, .header-end) {
+    transform: translateY(calc((1 - var(--header-scroll, 0)) * var(--header-h) * 0.125));
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
 }
 
-.site-header.is-overlay:not(.is-scrolled) .header-search {
-  background: rgba(8, 27, 37, 0.42);
-  border-color: rgba(245, 241, 232, 0.22);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+/* In a park the header is only its words, floating over the view; the park fills the screen. */
+.app:has(> :is(.park, .park-loading)) .site-header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  background: none;
+  /* The park can be dragged and clicked between them. */
+  pointer-events: none;
+  transition: opacity 0.2s ease;
 }
 
-.site-header.is-overlay:not(.is-scrolled) .header-search:hover,
-.site-header.is-overlay:not(.is-scrolled) .header-search:focus-within {
-  background: rgba(8, 27, 37, 0.72);
-  border-color: rgba(244, 201, 93, 0.5);
+.app:has(> :is(.park, .park-loading)) .site-header > * {
+  pointer-events: auto;
 }
 
-.site-header.is-overlay:not(.is-scrolled) .lang-switch {
-  background: rgba(8, 27, 37, 0.42);
-  border-color: rgba(245, 241, 232, 0.18);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+/* Dusk gathers at the top, so the words read over leaves and sky alike. */
+.app:has(> :is(.park, .park-loading)) .site-header::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 -70%;
+  z-index: -1;
+  background: linear-gradient(180deg, rgba(4, 15, 21, 0.72) 0%, rgba(4, 15, 21, 0.44) 45%, rgba(4, 15, 21, 0) 100%);
 }
 
-.site-header.is-overlay:not(.is-scrolled) .header-round {
-  background: rgba(8, 27, 37, 0.44);
-  border-color: rgba(245, 241, 232, 0.2);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+.app:has(> :is(.park, .park-loading)) .site-header :is(.brand, .main-nav a) {
+  text-shadow: 0 1px 10px rgba(4, 15, 21, 0.7);
+}
+
+.app:has(> :is(.park, .park-loading)) .site-header .lang-button .icon {
+  filter: drop-shadow(0 1px 5px rgba(4, 15, 21, 0.7));
+}
+
+/* At the same height as on the Home page, where the row sits in the middle of the sky. */
+@media (min-width: 900px) {
+  .app:has(> :is(.park, .park-loading)) .site-header > :is(.brand, .main-nav, .header-end) {
+    transform: translateY(calc(var(--header-h) * 0.125));
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+/* Choosing a character takes the whole screen. */
+.app:has(.park-view.is-char-open) .site-header {
+  opacity: 0;
+  visibility: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -322,6 +331,7 @@ textarea::placeholder {
 }
 
 .brand {
+  margin-right: auto;
   min-height: 44px;
   display: inline-flex;
   align-items: center;
@@ -334,147 +344,134 @@ textarea::placeholder {
   color: inherit;
 }
 
+.brand .brand-mark {
+  width: 42px;
+  height: 42px;
+}
+
 .brand span {
   font-family: var(--serif);
-  font-size: 24px;
+  font-size: 31px;
+  line-height: 1.2;
   font-weight: 600;
   letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .main-nav {
   display: flex;
-  flex-wrap: nowrap;
-  gap: 4px;
+  gap: 2px;
 }
 
 .main-nav a {
+  position: relative;
   min-height: 44px;
-  padding: 0 14px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 15px;
-  font-weight: 500;
-  text-decoration: none;
-  transition: background 0.16s ease, color 0.16s ease;
-}
-
-.main-nav a:hover {
-  color: var(--kape);
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.main-nav a[aria-current='page'] {
-  color: var(--kape);
-  background: rgba(255, 255, 255, 0.12);
-  font-weight: 600;
-}
-
-.header-spacer {
-  flex: 1 1 0;
-}
-
-.header-search {
-  width: clamp(176px, 18vw, 272px);
-  flex: 0 1 auto;
-  height: 44px;
   padding: 0 16px;
-  border-radius: 999px;
-  background: rgba(15, 41, 55, 0.9);
-  border: 1px solid rgba(180, 214, 224, 0.18);
-  box-shadow: var(--shadow-xs);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
-}
-
-.header-search:hover {
-  border-color: rgba(244, 201, 93, 0.38);
-  background: rgba(18, 49, 65, 0.95);
-}
-
-.header-search:focus-within {
-  border-color: var(--gold);
-  background: #0f2937;
-  box-shadow: 0 0 0 3px rgba(244, 201, 93, 0.18);
-  outline: none;
-}
-
-.header-search input {
-  flex: 1;
-  min-width: 0;
-  height: 40px;
-  border: 0;
-  background: transparent;
-  color: var(--kape);
-  font-size: 15px;
-}
-
-.header-search input::placeholder {
-  color: var(--placeholder);
-}
-
-.header-search input:focus-visible {
-  outline: none;
-}
-
-.lang-switch {
-  display: flex;
-  padding: 2px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(180, 214, 224, 0.12);
-  border-radius: 999px;
-}
-
-.lang-switch button {
-  min-width: 46px;
-  height: 38px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  transition: background 0.16s ease, color 0.16s ease;
-}
-
-.lang-switch button:hover:not([aria-pressed='true']) {
-  color: var(--kape);
-}
-
-.lang-switch button[aria-pressed='true'] {
-  background: var(--gold);
-  color: var(--ink-on-gold);
-  font-weight: 700;
-}
-
-.header-link {
-  min-height: 44px;
-  padding: 0 14px;
-  border-radius: 999px;
+  border-radius: 10px;
   display: inline-flex;
   align-items: center;
   white-space: nowrap;
-  color: var(--kape);
-  font-size: 15px;
-  font-weight: 600;
+  color: #e6e8e3;
+  font-family: var(--serif);
+  font-size: 18.5px;
+  font-weight: 480;
   text-decoration: none;
-  transition: background 0.16s ease, color 0.16s ease;
+  transition: color 0.2s ease;
 }
 
-.header-link:hover {
-  color: var(--kape);
-  background: rgba(255, 255, 255, 0.09);
+/* Gold for the page you are on, and for the link you point at. */
+.main-nav a:hover,
+.main-nav a[aria-current='page'] {
+  color: #ffe39a;
 }
 
-.header-link[aria-current='page'] {
-  background: rgba(255, 255, 255, 0.12);
-  color: var(--gold);
+.header-end {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.lang {
+  position: relative;
+  /* The globe itself, not its round button, ends the row. */
+  margin-right: -11px;
+}
+
+.lang-button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 22px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: #e6e8e3;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.lang-button:hover,
+.lang-button[aria-expanded='true'] {
+  background: rgba(8, 27, 37, 0.78);
+  color: #fffdf9;
+}
+
+.site-header:not(.is-overlay) .lang-button:is(:hover, [aria-expanded='true']),
+.site-header.is-scrolled .lang-button:is(:hover, [aria-expanded='true']) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.lang-list {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 1;
+  width: 200px;
+  padding: 8px;
+  border: 1px solid rgba(180, 214, 224, 0.14);
+  border-radius: 20px;
+  background: var(--paper);
+  box-shadow: 0 16px 40px rgba(2, 10, 16, 0.56);
+  display: grid;
+  gap: 4px;
+  transform-origin: top right;
+  animation: menuIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.lang-list[data-state='closing'] {
+  animation: menuOut 0.16s cubic-bezier(0.4, 0, 1, 1) forwards;
+  pointer-events: none;
+}
+
+.lang-list button {
+  min-height: 46px;
+  padding: 0 14px 0 16px;
+  border: 0;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: transparent;
+  color: #c4d0d2;
+  font-size: 15.5px;
+  font-weight: 500;
+  text-align: left;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.lang-list button:hover,
+.lang-list button[aria-pressed='true'] {
+  background: var(--pearl);
+  color: #fffdf9;
+}
+
+.lang-list button[aria-pressed='true'] {
+  font-weight: 600;
+}
+
+.lang-list .icon {
+  color: #ffe39a;
 }
 
 .site-footer {
@@ -2552,32 +2549,123 @@ button.pet-row-name:hover {
   );
 }
 
-/* Soft Dusk Fade Split: plain full-height left column synced with the map. */
+/* The left side: lanterns under a mango branch, then the title and one sentence close together. */
 .home-plain-col {
   position: absolute;
-  top: calc(var(--header-h) + clamp(54px, 8dvh, 92px));
-  bottom: clamp(30px, 4.6dvh, 52px);
-  left: clamp(32px, 5vw, 76px);
+  top: calc(var(--header-h) - 6px);
+  bottom: 0;
+  left: 0;
   z-index: 2;
-  width: min(390px, calc(40vw - 36px));
+  width: min(46vw, 800px);
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 24px;
   pointer-events: none;
 }
 
-.home-plain-head {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+/* The picture takes the room the words leave: on a low window it gets smaller, never overlaps. */
+.lantern-branch {
+  flex: 0 1 min(17.6vw, 318px);
+  min-height: 0;
+  container-type: size;
 }
 
-.home-plain-head h1 {
+.lantern-branch-scene {
+  position: relative;
+  width: min(100cqw, 660 / 270 * 100cqh);
+  aspect-ratio: 660 / 270;
+}
+
+.lantern-branch-tree {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.lantern-branch-lantern {
+  position: absolute;
+}
+
+.lantern-branch-lantern svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+/* The lantern swings from where its cord is tied (LanternBranch moves it). */
+.lantern-branch-swing {
+  transform-origin: 50% 0;
+  will-change: transform;
+}
+
+.lantern-branch-lit {
+  opacity: 0;
+  transition: opacity 0.9s ease-out;
+}
+
+.lantern-branch-lantern[data-lit] .lantern-branch-lit {
+  opacity: 0.85;
+  transition-duration: 0.35s;
+}
+
+.lantern-branch-flies {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.9s ease-out;
+}
+
+.lantern-branch-lantern[data-lit] .lantern-branch-flies {
+  opacity: 1;
+  transition-duration: 0.35s;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lantern-branch-flies g[style] {
+    animation: lantern-firefly 4s ease-in-out infinite alternate paused;
+  }
+
+  .lantern-branch-lantern[data-lit] .lantern-branch-flies g[style] {
+    animation-play-state: running;
+  }
+}
+
+@keyframes lantern-firefly {
+  from {
+    transform: translate(-3px, 5px);
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+  to {
+    transform: translate(5px, -9px);
+    opacity: 0.6;
+  }
+}
+
+@container (max-height: 90px) {
+  .lantern-branch-scene {
+    display: none;
+  }
+}
+
+.home-plain-words {
+  flex: none;
+  margin-block: auto;
+  padding: 28px 24px 28px clamp(32px, 5vw, 76px);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.home-plain-words h1 {
   margin: 0;
   font-family: var(--serif);
-  font-size: clamp(38px, 4.1vw, 52px);
-  line-height: 1.06;
+  font-size: clamp(38px, 3.9vw, 66px);
+  line-height: 1.07;
   font-weight: 500;
   letter-spacing: -0.025em;
   color: #fffdf9;
@@ -2586,54 +2674,15 @@ button.pet-row-name:hover {
 
 .home-plain-lead {
   margin: 0;
-  max-width: 32ch;
-  font-size: clamp(15px, 1.15vw, 16.5px);
-  line-height: 1.62;
-  color: rgba(245, 241, 232, 0.76);
+  max-width: 25em;
+  font-size: clamp(16px, 1.17vw, 19px);
+  line-height: 1.65;
+  color: #cfd6d4;
+  text-wrap: pretty;
 }
 
-.home-plain-steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: clamp(14px, 2.2dvh, 22px);
-}
-
-.home-plain-steps li {
-  display: grid;
-  grid-template-columns: 18px 1fr;
-  gap: 12px;
-  align-items: baseline;
-  max-width: 34ch;
-  font-size: clamp(14.5px, 1.08vw, 15.5px);
-  line-height: 1.55;
-  color: rgba(245, 241, 232, 0.84);
-}
-
-.home-plain-num {
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: rgba(244, 201, 93, 0.72);
-}
-
-.home-plain-bottom {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+.home-plain-words .home-dates-inline {
   pointer-events: auto;
-}
-
-.home-plain-count {
-  margin: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 13.5px;
-  line-height: 1.4;
-  color: rgba(245, 241, 232, 0.76);
 }
 
 .home-hero .map-hint {
@@ -2720,6 +2769,54 @@ button.pet-row-name:hover {
   fill: #6a9c6d;
 }
 
+/* A raised copy of an island, over its earth cliff. The island itself never moves. */
+.island-rise {
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+.island-rise.on {
+  opacity: 1;
+}
+
+.island-raised {
+  opacity: 0;
+  transition: opacity 0.4s ease, transform 0.45s cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+.island-rise .island-raised,
+.island-raised.on {
+  opacity: 1;
+}
+
+.island-raised.on,
+.island-rise.on .island-raised {
+  transform: translateY(-3px);
+}
+
+/* What moves on the map (MapLife), over the map and under its buttons. */
+.map-life {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .map-leader {
+    animation: map-leader 0.45s ease-out both;
+  }
+}
+
+@keyframes map-leader {
+  0%,
+  35% {
+    opacity: 0;
+  }
+}
+
 .island:focus {
   outline: none;
 }
@@ -2731,10 +2828,15 @@ button.pet-row-name:hover {
 }
 
 .island-labels text {
+  transition: opacity 0.3s ease;
   font-family: var(--sans);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 2.6px;
+}
+
+.island-labels .covered {
+  opacity: 0;
 }
 
 .sea-labels text {
@@ -2763,6 +2865,11 @@ button.pet-row-name:hover {
   transition: background 0.16s ease, transform 0.16s ease;
 }
 
+.walk-pill.glides {
+  transition: background 0.16s ease, transform 0.16s ease, left 0.45s ease-out,
+    top 0.45s ease-out;
+}
+
 .walk-pill:hover {
   background: #f7d57b;
   color: var(--ink-on-gold);
@@ -2787,7 +2894,7 @@ button.pet-row-name:hover {
 }
 
 .home-hero .map-controls {
-  top: calc(var(--header-h) + 20px);
+  top: calc(var(--header-h) * 1.25 + 14px);
 }
 
 .map-controls button,
@@ -2826,28 +2933,6 @@ button.pet-row-name:hover {
   font-weight: 500;
   color: rgba(157, 182, 192, 0.78);
   pointer-events: none;
-}
-
-.tw {
-  animation: twinkle 3.2s ease-in-out infinite;
-}
-
-.tw.b {
-  animation-delay: 1.1s;
-}
-
-.tw.c {
-  animation-delay: 2.2s;
-}
-
-@keyframes twinkle {
-  0%,
-  100% {
-    opacity: 0.5;
-  }
-  50% {
-    opacity: 1;
-  }
 }
 
 .all-parks {
@@ -3728,9 +3813,11 @@ button.pet-row-name:hover {
   flex: 1 0 auto;
   min-width: 0;
   width: 100%;
-  height: calc(100svh - var(--header-h));
-  height: calc(100dvh - var(--header-h));
+  height: 100svh;
+  height: 100dvh;
   min-height: 360px;
+  /* The part of the view under the floating header. */
+  --park-top: calc(var(--header-h) * 1.25);
   position: relative;
   overflow: hidden;
   background: var(--teal);
@@ -3784,7 +3871,7 @@ button.pet-row-name:hover {
 .park-map-button {
   position: absolute;
   right: clamp(12px, 1.8vw, 24px);
-  top: clamp(12px, 1.8vw, 24px);
+  top: calc(var(--park-top) + 8px);
   z-index: 3;
   padding: 0;
   border: 0;
@@ -3872,10 +3959,10 @@ button.pet-row-name:hover {
 .park-map-open {
   position: absolute;
   right: clamp(12px, 1.8vw, 24px);
-  top: clamp(12px, 1.8vw, 24px);
+  top: calc(var(--park-top) + 8px);
   z-index: 6;
   max-width: calc(100% - 24px);
-  max-height: calc(100% - 24px);
+  max-height: calc(100% - var(--park-top) - 20px);
   padding: 20px 16px 14px;
   border-radius: 26px;
   background: rgba(15, 51, 69, 0.92);
@@ -3897,7 +3984,7 @@ button.pet-row-name:hover {
 }
 
 .park-map-open .park-map {
-  width: min(320px, calc(100vw - 72px), calc(100dvh - var(--header-h) - 104px));
+  width: min(320px, calc(100vw - 72px), calc(100dvh - var(--park-top) - 116px));
   max-width: 100%;
   height: auto;
   aspect-ratio: 1;
@@ -4559,14 +4646,15 @@ button.pet-row-name:hover {
   }
 }
 
-/* Full-height flush left sidepanel drawer (desktop) and bottom drawer sheet (phone). */
+/* A card at the left, as tall as what is in it (desktop), and a bottom sheet (phone). */
 .park-drawer-wrap {
   position: absolute;
   left: 0;
-  top: 0;
+  top: var(--park-top);
   bottom: 0;
   z-index: 4;
-  width: min(384px, calc(100% - 44px));
+  width: min(412px, calc(100% - 44px));
+  padding: 8px 0 24px 28px;
   will-change: transform;
   transform: translate3d(-100%, 0, 0);
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
@@ -4579,8 +4667,10 @@ button.pet-row-name:hover {
 
 .park-aside {
   width: 100%;
-  height: 100%;
-  background: var(--cream);
+  max-height: 100%;
+  border: 1px solid rgba(180, 214, 224, 0.14);
+  border-radius: 24px;
+  background: rgba(8, 27, 37, 0.94);
   color: var(--kape);
   display: flex;
   flex-direction: column;
@@ -4591,7 +4681,7 @@ button.pet-row-name:hover {
 }
 
 .park-drawer-wrap.open .park-aside {
-  box-shadow: 6px 0 32px rgba(7, 25, 35, 0.28);
+  box-shadow: 0 16px 44px rgba(2, 10, 16, 0.46);
 }
 
 .park-aside :focus-visible,
@@ -4664,10 +4754,6 @@ button.pet-row-name:hover {
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.park-drawer-wrap.open .park-drawer-tab-pill .icon {
-  transform: rotate(180deg);
-}
-
 .park-drawer-tab:hover .park-drawer-tab-pill {
   color: #ffe399;
 }
@@ -4681,33 +4767,30 @@ button.pet-row-name:hover {
   stroke-width: 2;
 }
 
-.park-drawer-wrap.open .park-drawer-tab-pill {
-  color: var(--kape);
+/* The tab only opens the card; the card has its own close button. */
+.park-drawer-wrap.open .park-drawer-tab {
+  visibility: hidden;
 }
 
-.park-drawer-wrap.open .park-drawer-arch {
-  opacity: 1;
+.park-drawer-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: #b9cad0;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
-.park-drawer-wrap.open .park-drawer-arch .arch-fill {
-  fill: var(--cream);
-}
-
-.park-drawer-wrap.open .park-drawer-arch .arch-stroke {
-  stroke: transparent;
-}
-
-.park-drawer-wrap.open .park-drawer-tab:hover .park-drawer-tab-pill {
-  color: var(--link);
-}
-
-.park-drawer-wrap.open .park-drawer-tab:hover .park-drawer-arch .arch-stroke {
-  stroke: rgba(244, 201, 93, 0.35);
-}
-
-.park-drawer-wrap.open .park-drawer-tab:focus-visible .park-drawer-arch .arch-stroke {
-  stroke: var(--gold);
-  stroke-width: 2;
+.park-drawer-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fffdf9;
 }
 
 .park-sheet-handle {
@@ -4717,7 +4800,7 @@ button.pet-row-name:hover {
   min-height: 36px;
   padding: 12px 0 4px;
   border: 0;
-  background: var(--paper);
+  background: transparent;
   place-items: center;
 }
 
@@ -4735,9 +4818,9 @@ button.pet-row-name:hover {
 }
 
 .park-drawer-head {
+  position: relative;
   flex: none;
-  padding: 20px 22px 18px;
-  background: var(--paper);
+  padding: 20px 22px 4px;
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -4751,6 +4834,11 @@ button.pet-row-name:hover {
   font-weight: 600;
   color: var(--kape);
   text-wrap: balance;
+}
+
+/* Beside the close button. */
+.park-drawer-close + h1 {
+  padding-right: 42px;
 }
 
 .park-drawer-head p {
@@ -4770,7 +4858,7 @@ button.pet-row-name:hover {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 18px 22px 20px;
+  padding: 14px 22px 16px;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -4844,8 +4932,7 @@ button.pet-row-name:hover {
 
 .park-drawer-foot {
   flex: none;
-  padding: 14px 22px 16px;
-  background: var(--pearl);
+  padding: 0 22px 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -5803,6 +5890,39 @@ button.pet-row-name:hover {
   color: var(--kape);
 }
 
+/* The one screen for a page on its way (src/components/Loading.tsx), centred exactly like the
+   first one in index.html. The site header stays above it. */
+.loading-cover {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  background: var(--cream);
+  transition: opacity 240ms ease;
+}
+
+.app:has(> .loading-cover) .site-header {
+  z-index: 40;
+}
+
+.loading-cover[data-state='closing'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.loading-cover .loading {
+  min-height: 0;
+}
+
+.loading-cover.is-still .loading {
+  animation: none;
+}
+
+.loading-space {
+  min-height: 60vh;
+}
+
 .park-loading {
   flex: 1 0 auto;
   min-height: 60vh;
@@ -6198,7 +6318,9 @@ button.pet-row-name:hover {
 /* ---------- Phones ---------- */
 
 /* The header's round search and menu buttons, shown only on phones. */
-.header-round {
+/* The search and menu buttons of small windows. */
+.header-find-link,
+.menu-button {
   display: none;
   width: 44px;
   height: 44px;
@@ -6210,7 +6332,8 @@ button.pet-row-name:hover {
   color: var(--kape);
 }
 
-.header-round:hover {
+.header-find-link:hover,
+.menu-button:hover {
   color: inherit;
 }
 
@@ -6363,16 +6486,32 @@ button.pet-row-name:hover {
 }
 
 /* Compact desktop / laptop / tablet-landscape header and viewport-height tuning. */
-@media (min-width: 900px) and (max-width: 1200px) {
+@media (min-width: 900px) and (max-width: 1240px) {
   .site-header {
     padding: 12px 20px;
-    gap: 8px 12px;
+    gap: 12px;
   }
 
-  .main-nav a,
-  .header-link {
+  .brand .brand-mark {
+    width: 36px;
+    height: 36px;
+  }
+
+  .brand span {
+    font-size: 27px;
+  }
+
+  .main-nav {
+    gap: 0;
+  }
+
+  .main-nav a {
     padding: 0 10px;
-    font-size: 14.5px;
+    font-size: 17px;
+  }
+
+  .header-end {
+    gap: 8px;
   }
 
   .header-cta {
@@ -6381,13 +6520,83 @@ button.pet-row-name:hover {
   }
 }
 
-@media (min-width: 900px) and (max-width: 1080px) {
-  .header-search {
+/* Too narrow for every link in one row: they move into the menu. */
+@media (max-width: 1080px) {
+  .main-nav {
     display: none;
   }
 
-  .header-find-link {
+  .header-end {
+    gap: 8px;
+  }
+
+  .header-find-link,
+  .menu-button {
     display: grid;
+  }
+
+  .lang {
+    margin-right: 0;
+  }
+
+  /* The globe matches the round buttons beside it. */
+  .lang-button {
+    border-color: rgba(180, 214, 224, 0.14);
+    background: rgba(255, 255, 255, 0.09);
+  }
+
+  .site-header.is-overlay:not(.is-scrolled) .header-round,
+  .app:has(> :is(.park, .park-loading)) .site-header .header-round {
+    background: rgba(8, 27, 37, 0.44);
+    border-color: rgba(245, 241, 232, 0.2);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+
+  .phone-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 12px;
+    width: min(300px, calc(100vw - 24px));
+    padding: 8px;
+    border-radius: 20px;
+    background: var(--paper);
+    border: 1px solid rgba(180, 214, 224, 0.16);
+    color: var(--kape);
+    box-shadow: 0 16px 40px rgba(2, 10, 16, 0.56);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    transform-origin: top right;
+    animation: menuIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .phone-menu[data-state='closing'] {
+    animation: menuOut 0.16s cubic-bezier(0.4, 0, 1, 1) forwards;
+    pointer-events: none;
+  }
+
+  .phone-menu a:not(.btn) {
+    min-height: 48px;
+    padding: 0 16px;
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    color: var(--kape);
+    font-size: 16px;
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .phone-menu a:not(.btn):hover,
+  .phone-menu a[aria-current='page'] {
+    background: var(--pearl);
+    color: var(--kape);
+  }
+
+  .phone-menu .btn {
+    margin-top: 6px;
+    justify-content: center;
   }
 }
 
@@ -6465,10 +6674,7 @@ button.pet-row-name:hover {
   .site-header {
     min-height: var(--header-h);
     padding: 8px 12px 8px 16px;
-    flex-wrap: nowrap;
     gap: 8px;
-    position: relative;
-    z-index: 30;
   }
 
   .site-header.is-overlay {
@@ -6476,65 +6682,17 @@ button.pet-row-name:hover {
     z-index: 40;
   }
 
+  .brand .brand-mark {
+    width: 32px;
+    height: 32px;
+  }
+
   .brand span {
     font-size: 22px;
   }
 
-  .main-nav,
-  .header-search,
-  .header-link,
   .header-cta {
     display: none;
-  }
-
-  .header-round {
-    display: grid;
-  }
-
-  .phone-menu {
-    position: absolute;
-    top: calc(100% + 6px);
-    right: 12px;
-    width: min(300px, calc(100vw - 24px));
-    padding: 8px;
-    border-radius: 20px;
-    background: var(--paper);
-    border: 1px solid rgba(180, 214, 224, 0.16);
-    color: var(--kape);
-    box-shadow: 0 16px 40px rgba(2, 10, 16, 0.56);
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    transform-origin: top right;
-    animation: menuIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  .phone-menu[data-state='closing'] {
-    animation: menuOut 0.16s cubic-bezier(0.4, 0, 1, 1) forwards;
-    pointer-events: none;
-  }
-
-  .phone-menu a:not(.btn) {
-    min-height: 48px;
-    padding: 0 16px;
-    border-radius: 14px;
-    display: flex;
-    align-items: center;
-    color: var(--kape);
-    font-size: 16px;
-    font-weight: 600;
-    text-decoration: none;
-  }
-
-  .phone-menu a:not(.btn):hover,
-  .phone-menu a[aria-current='page'] {
-    background: var(--pearl);
-    color: var(--kape);
-  }
-
-  .phone-menu .btn {
-    margin-top: 6px;
-    justify-content: center;
   }
 
   .site-footer {
@@ -6748,10 +6906,13 @@ button.pet-row-name:hover {
     min-height: 0;
   }
 
+  .park {
+    --park-top: var(--header-h);
+  }
+
   .park-map-button,
   .park-map-open {
     right: 12px;
-    top: 12px;
   }
 
   .park-map-button .park-map {
@@ -6771,8 +6932,9 @@ button.pet-row-name:hover {
     width: 100%;
     max-width: 520px;
     margin-inline: auto;
+    padding: 0;
     height: auto;
-    max-height: min(76dvh, calc(100% - 96px));
+    max-height: min(76dvh, calc(100% - var(--header-h) - 96px));
     z-index: 5;
     transform: translateY(100%);
   }
@@ -6791,7 +6953,8 @@ button.pet-row-name:hover {
     box-shadow: 0 -10px 36px rgba(7, 25, 35, 0.32);
   }
 
-  .park-drawer-tab {
+  .park-drawer-tab,
+  .park-drawer-close {
     display: none;
   }
 
@@ -6804,6 +6967,7 @@ button.pet-row-name:hover {
   }
 
   .park-drawer-head h1 {
+    padding-right: 0;
     font-size: 20px;
   }
 
@@ -6933,12 +7097,13 @@ button.pet-row-name:hover {
   .park-drawer-wrap {
     left: 0;
     right: auto;
-    top: 0;
+    top: var(--header-h);
     bottom: 0;
     width: min(340px, calc(100% - 96px));
     max-width: none;
     margin-inline: 0;
-    height: 100%;
+    padding: 4px 0 12px 12px;
+    height: auto;
     max-height: none;
     transform: translateX(-100%);
   }
@@ -6948,25 +7113,26 @@ button.pet-row-name:hover {
   }
 
   .park-aside {
-    height: 100%;
-    max-height: none;
-    border-radius: 0;
-  }
-
-  .park-drawer-wrap.open .park-aside {
-    box-shadow: 6px 0 28px rgba(7, 25, 35, 0.3);
+    max-height: 100%;
+    border-radius: 20px;
   }
 
   .park-sheet-handle {
     display: none;
   }
 
-  .park-drawer-wrap.open .park-drawer-tab {
-    display: flex;
+  .park-drawer-close {
+    display: grid;
+    top: 4px;
+    right: 6px;
   }
 
   .park-drawer-head {
-    padding: 14px 18px 12px;
+    padding: 14px 18px 4px;
+  }
+
+  .park-drawer-head h1 {
+    padding-right: 38px;
   }
 
   .park-drawer-head p {
@@ -6995,7 +7161,7 @@ button.pet-row-name:hover {
     gap: 7px;
   }
 
-  .brand-mark {
+  .brand .brand-mark {
     width: 26px;
     height: 26px;
   }
@@ -7007,11 +7173,6 @@ button.pet-row-name:hover {
   .header-round {
     width: 40px;
     height: 40px;
-  }
-
-  .lang-switch button {
-    min-width: 40px;
-    height: 38px;
   }
 
   .memorial-hero h1 {
@@ -7074,7 +7235,6 @@ button.pet-row-name:hover {
 /* ---------- Reduced motion ---------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .tw,
   .park-aside,
   .park-full-shrine {
     animation: none;
@@ -8167,6 +8327,7 @@ button.pet-row-name:hover {
   .select-picker-popover.mobile,
   .combo-menu,
   .phone-menu,
+  .lang-list,
   .dialog,
   .dialog::backdrop,
   .park-map-open,

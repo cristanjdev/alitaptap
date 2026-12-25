@@ -2,7 +2,7 @@
 export type IconName =
   | 'search' | 'back' | 'forward' | 'chevron-left' | 'chevron-right' | 'chevron-down' | 'calendar' | 'light' | 'sampaguita' | 'favourite' | 'message' | 'hide' | 'report'
   | 'list' | 'map' | 'plus' | 'minus' | 'close' | 'share' | 'link' | 'qr' | 'dot' | 'walk' | 'menu' | 'photo'
-  | 'edit' | 'download' | 'trash' | 'globe' | 'lock';
+  | 'edit' | 'download' | 'trash' | 'globe' | 'lock' | 'check';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   search: (
@@ -120,6 +120,7 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <path d="M9 21l2-6 3 3v3M7 12l3-3 4 1 2 3M11 15l1-5" />
     </>
   ),
+  check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   globe: (
     <>
       <circle cx="12" cy="12" r="9" />

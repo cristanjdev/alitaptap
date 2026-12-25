@@ -4,7 +4,7 @@ import { memorialPath, withLang } from '../../shared/paths.ts';
 import type { ReminderLink } from '../../shared/types.ts';
 import { ApiError, api, errorKey } from '../api.ts';
 import { Footer } from '../components/Header.tsx';
-import { Loading } from '../components/Loading.tsx';
+import { PageLoading } from '../components/Loading.tsx';
 import { useT } from '../i18n.ts';
 import { useTitle } from '../lib/hooks.ts';
 
@@ -63,7 +63,7 @@ export default function RemindersOffPage() {
   return (
     <div className="page-light">
       <main id="main" className="page-narrow">
-        {state.status === 'loading' && <Loading />}
+        {state.status === 'loading' && <PageLoading />}
         {state.status === 'missing' && (
           <div className="notice">
             <h1>{t('reminders.off.missingTitle')}</h1>

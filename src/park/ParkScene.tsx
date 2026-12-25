@@ -36,6 +36,17 @@ function AdaptiveResolution({ start, backdrop }: { start: number; backdrop: bool
   return null;
 }
 
+/** Says once that the park is on screen. The first frame builds everything, so it is the slow one. */
+function FirstPicture({ onDrawn }: { onDrawn: () => void }) {
+  const frames = useRef(0);
+  useFrame(() => {
+    // This runs before each frame is drawn: on the third, two are done.
+    frames.current += 1;
+    if (frames.current === 3) onDrawn();
+  });
+  return null;
+}
+
 /** Draws the park now and then while it is only the backdrop: fireflies still drift. */
 function BackdropFrames() {
   const invalidate = useThree((state) => state.invalidate);
@@ -65,10 +76,12 @@ export interface ParkSceneProps {
   onSelect: (slug: string | null) => void;
   /** What the backs of the lanterns say. */
   backs: BackWriter;
+  /** The park is on screen. */
+  onDrawn: () => void;
 }
 
 export default function ParkScene(props: ParkSceneProps) {
-  const { layout, lanterns, controller, character, quality, reducedMotion, coarse, selected, flare, paused, backdrop, focusSlug, label, onSelect, backs } = props;
+  const { layout, lanterns, controller, character, quality, reducedMotion, coarse, selected, flare, paused, backdrop, focusSlug, label, onSelect, backs, onDrawn } = props;
   const nav = useMemo(() => new NavGrid(layout), [layout]);
   const initialCamera = thirdPersonCamera(controller.player);
 
@@ -89,6 +102,7 @@ export default function ParkScene(props: ParkSceneProps) {
       >
         {/* First: changing the resolution resets the camera's lens, which Player then sets for the frame. */}
         <AdaptiveResolution start={quality.dpr} backdrop={backdrop} />
+        <FirstPicture onDrawn={onDrawn} />
         {backdrop && <BackdropFrames />}
         <World layout={layout} lanterns={lanterns} controller={controller} reducedMotion={reducedMotion} />
         <Lanterns lanterns={lanterns} layout={layout} selected={selected} flare={flare} controller={controller} backs={backs} sheetSize={quality.tier === 'high' ? 2048 : 1024} reducedMotion={reducedMotion} />

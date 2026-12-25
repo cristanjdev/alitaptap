@@ -10,7 +10,7 @@ import { Dialog } from '../components/Dialog.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { LanternPreviewCard } from '../components/LanternPreviewCard.tsx';
-import { Loading } from '../components/Loading.tsx';
+import { PageLoading } from '../components/Loading.tsx';
 import { AboutFields, draftOf, fieldsOf, StoryFields, type Fields } from '../components/MemorialFields.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { PhotoCrop } from '../components/PhotoCrop.tsx';
@@ -80,7 +80,7 @@ function EditPage({ slug }: { slug: string }) {
   return (
     <div className="page-light">
       <main id="main" className="page-narrow make-page">
-        {state.status === 'loading' && <Loading />}
+        {state.status === 'loading' && <PageLoading />}
         {state.status === 'signedOut' && (
           <section className="auth-card" aria-labelledby="edit-signin-title">
             <h1 id="edit-signin-title" className="page-title">{t('edit.title')}</h1>

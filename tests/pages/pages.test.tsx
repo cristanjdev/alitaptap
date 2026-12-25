@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { draw, signedIn } from './render.ts';
+import { Header } from '../../src/components/Header.tsx';
 import AccountPage from '../../src/pages/AccountPage.tsx';
 import DatesTodayPage from '../../src/pages/DatesTodayPage.tsx';
 import EditPage from '../../src/pages/EditPage.tsx';
@@ -50,6 +51,22 @@ describe('pages, as they first appear', () => {
   ] as const)('%s asks to sign in first', (_name, page, pattern) => {
     signedIn(false);
     expect(draw(page, pattern.replace(':slug', 'bantay-b3sw5h'), pattern)).toContain('type="password"');
+  });
+
+  it('the header leads to finding a pet, and marks the page you are on', () => {
+    signedIn(false);
+    const html = draw(() => <Header dark />, '/search');
+    expect(html).toMatch(/<a[^>]*aria-current="page"[^>]*>Find a pet<\/a>/);
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+    expect(html).not.toContain('<input');
+  });
+
+  it('the language is one closed globe button that says which language is on', () => {
+    signedIn(false);
+    expect(draw(() => <Header dark />, '/search')).toMatch(/aria-expanded="false"[^>]*aria-label="Language: English"/);
+    const filipino = draw(() => <Header dark />, '/fil/search');
+    expect(filipino).toContain(': Filipino"');
+    expect(filipino).not.toContain('id="lang-list"');
   });
 
   it('works under /fil too', () => {

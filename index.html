@@ -17,7 +17,6 @@
     <style>
       body { margin: 0; background: #081b25; }
       .loading { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; min-height: clamp(260px, 52vh, 560px); padding: 24px; animation: loading-in 0.35s ease 0.15s both; }
-      .loading-fill { position: absolute; inset: 0; min-height: 0; }
       .loading-screen { min-height: 100vh; min-height: 100dvh; }
       .loading-mark { position: relative; display: grid; place-items: center; width: clamp(84px, 11vmin, 108px); aspect-ratio: 1; }
       .loading-mark svg { width: 54%; height: auto; }
@@ -25,6 +24,8 @@
       .loading-mark::before { background: conic-gradient(rgba(244, 201, 93, 0) 25%, #f4c95d 100%); -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); box-sizing: border-box; animation: loading-turn 1.5s linear infinite; }
       .loading-mark::after { background: radial-gradient(circle at 50% 13.5px, #fffdf2 2.5px, rgba(244, 201, 93, 0.75) 3.5px, rgba(244, 201, 93, 0) 12px); inset: -12px; animation: loading-turn 1.5s linear infinite; }
       .loading-label { font: 500 15px/1.4 'Plus Jakarta Sans Variable', system-ui, -apple-system, 'Segoe UI', sans-serif; letter-spacing: 0.01em; color: #9db6c0; text-align: center; }
+      .loading-label { position: relative; }
+      .loading-note { position: absolute; top: calc(100% + 8px); left: 50%; width: max-content; max-width: calc(100vw - 48px); text-wrap: balance; transform: translateX(-50%); color: #ffe39a; font-weight: 600; animation: loading-in 0.35s ease both; }
       .loading-small { gap: 12px; min-height: 150px; padding: 12px; }
       .loading-small .loading-mark { width: 60px; }
       .loading-small .loading-label { font-size: 14px; }

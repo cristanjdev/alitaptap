@@ -7,7 +7,7 @@ import { DeleteAccount } from '../components/DeleteAccount.tsx';
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
-import { Loading } from '../components/Loading.tsx';
+import { PageLoading } from '../components/Loading.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { SignInForm, type SignInStage } from '../components/SignInForm.tsx';
 import { useT } from '../i18n.ts';
@@ -245,7 +245,7 @@ export default function AccountPage() {
         </main>
       ) : (
         <main id="main" className="page-narrow account-page">
-          {state.status === 'loading' && <Loading />}
+          {state.status === 'loading' && <PageLoading />}
 
           {state.status === 'error' && (
             <div className="notice">

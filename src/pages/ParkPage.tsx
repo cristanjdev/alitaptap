@@ -2,14 +2,14 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { datesOn, manilaDay } from '../../shared/dates.ts';
 import { memorialPath, parkPath, withLang } from '../../shared/paths.ts';
-import { isParkCode, parkName, placeName } from '../../shared/places.ts';
+import { getPlace, isParkCode, parkName, placeName } from '../../shared/places.ts';
 import type { Grove, Lantern, Memorial, OfferingKind, ParkSummary } from '../../shared/types.ts';
 import { ApiError, api, errorKey } from '../api.ts';
 import { CharacterBadge, CharacterPicker } from '../components/CharacterPicker.tsx';
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
-import { Loading } from '../components/Loading.tsx';
+import { PageLoading } from '../components/Loading.tsx';
 import { ParkLanternFullView } from '../components/ParkLanternFullView.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { SelectPicker } from '../components/SelectPicker.tsx';
@@ -29,15 +29,24 @@ import { ParkMap } from '../park/Minimap.tsx';
 import { detectQuality, type Quality } from '../park/quality.ts';
 
 /** three.js and the scene load only when someone actually walks in. */
-const ParkScene = lazy(() => import('../park/ParkScene.tsx'));
+const loadScene = () => import('../park/ParkScene.tsx');
+const ParkScene = lazy(loadScene);
+/** If the first picture never comes (a broken graphics driver), show the buttons and the list anyway. */
+const DRAW_WAIT_MS = 10_000;
 
 interface ParkData {
   summary: ParkSummary;
   grove: Grove;
 }
 
-async function loadPark(asked: string, groveParam: string | null, lantern: string | null): Promise<ParkData> {
+async function loadPark(
+  asked: string,
+  groveParam: string | null,
+  lantern: string | null,
+  onSummary: (summary: ParkSummary) => void,
+): Promise<ParkData> {
   const summary = await api.park(asked);
+  onSummary(summary);
   // An old province link while the island layout is on: the park it now belongs to.
   const place = summary.place;
   let index = groveParam !== null && /^\d{1,4}$/.test(groveParam) ? Math.min(Number(groveParam), summary.groves - 1) : 0;
@@ -94,7 +103,20 @@ function Park({ place, park }: { place: string; park: string }) {
   const lanternParam = params.get('lantern');
   const view = params.get('view');
   const quality = useMemo(detectQuality, []);
-  const data = useAsync(() => loadPark(place, groveParam, lanternParam), [place, groveParam, lanternParam]);
+  // How many pets are here is known before their lanterns are, so it can be read while they load.
+  const [remembered, setRemembered] = useState(0);
+  const data = useAsync(
+    () => loadPark(place, groveParam, lanternParam, (found) => setRemembered(found.place === place ? found.lanterns : 0)),
+    [place, groveParam, lanternParam],
+  );
+  // Nothing for an empty park: "0 pets" would only be sad.
+  const note =
+    remembered === 0
+      ? undefined
+      : // "in Abroad" is not a sentence.
+        place === 'elsewhere' || getPlace(place)?.kind === 'special'
+        ? t('park.rememberedHere', { count: remembered })
+        : t('park.remembered', { count: remembered, park });
 
   useTitle(`${t('park.title', { park })} · Alitaptap`);
 
@@ -116,12 +138,17 @@ function Park({ place, park }: { place: string; park: string }) {
   const showList = view === 'list' || (listByDefault && view !== '3d') || !canWalk;
   const listReason = !canWalk ? t('park.noWebgl') : quality.saveData && view !== 'list' ? t('park.saveData') : null;
 
+  // Fetched along with the park's data, not after it. If it fails, drawing the scene says so.
+  useEffect(() => {
+    if (!showList) loadScene().catch(() => undefined);
+  }, [showList]);
+
   if (data.status !== 'ready') {
     const missing = data.error instanceof ApiError && data.error.status === 404;
     return (
       <main id="main" className="park-loading">
         {data.status === 'loading' ? (
-          <Loading label={t('park.loading')} />
+          <PageLoading label={t('park.loading')} note={note} />
         ) : (
           <div className="notice dark">
             <h1>{missing ? t('park.unknownPark') : t('errors.loadFailed')}</h1>
@@ -200,6 +227,7 @@ function Park({ place, park }: { place: string; park: string }) {
       quality={quality}
       focus={lanternParam}
       groves={groves}
+      note={note}
       onList={() => setView('list')}
     />
   );
@@ -213,7 +241,7 @@ function Moved({ to, navigate }: { to: string; navigate: ReturnType<typeof useNa
   }, [to, navigate]);
   return (
     <main id="main" className="park-loading">
-      <Loading label={t('park.loading')} />
+      <PageLoading label={t('park.loading')} />
     </main>
   );
 }
@@ -240,6 +268,7 @@ function ParkWalk({
   quality,
   focus,
   groves,
+  note,
   onList,
 }: {
   place: string;
@@ -248,9 +277,17 @@ function ParkWalk({
   quality: Quality;
   focus: string | null;
   groves: React.ReactNode;
+  /** Read while the park is being drawn. */
+  note: string | undefined;
   onList: () => void;
 }) {
   const { t, lang } = useT();
+  // The loading screen stays until the park is on screen, not only until its code has arrived.
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDrawn(true), DRAW_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
   const reducedMotion = useReducedMotion();
   const coarse = useCoarsePointer();
   const narrow = useNarrow();
@@ -284,6 +321,11 @@ function ParkWalk({
   const charButton = useRef<HTMLButtonElement>(null);
   /** The lantern being walked to, and the spot the walk ends on. */
   const walk = useRef<{ slug: string; name: string; goal: Vec2 } | null>(null);
+
+  const closePanel = () => {
+    setPanelOpen(false);
+    requestAnimationFrame(() => panelButton.current?.focus());
+  };
 
   const chooseCharacter = (next: CharacterId) => {
     setCharacter(next);
@@ -491,7 +533,8 @@ function ParkWalk({
     <>
       <main id="main" className="park">
         <div className={charOpen ? 'park-view is-char-open' : 'park-view'}>
-          <Suspense fallback={<Loading size="fill" label={t('park.loading')} />}>
+          {!drawn && <PageLoading label={t('park.loading')} note={note} />}
+          <Suspense fallback={null}>
             <ParkScene
               layout={layout}
               lanterns={lanterns}
@@ -508,6 +551,7 @@ function ParkWalk({
               label={t('park.canvasLabel', { park })}
               onSelect={selectLantern}
               backs={backs}
+              onDrawn={() => setDrawn(true)}
             />
           </Suspense>
 
@@ -718,16 +762,16 @@ function ParkWalk({
                   type="button"
                   className="park-sheet-handle"
                   aria-label={t('park.closePanel')}
-                  onClick={() => {
-                    setPanelOpen(false);
-                    requestAnimationFrame(() => panelButton.current?.focus());
-                  }}
+                  onClick={closePanel}
                 >
                   <span className="park-sheet-bar" aria-hidden="true" />
                 </button>
               )}
 
               <header className="park-drawer-head">
+                <button type="button" className="park-drawer-close" aria-label={t('park.closePanel')} onClick={closePanel}>
+                  <Icon name="close" size={18} />
+                </button>
                 <h1>{t('park.title', { park })}</h1>
                 {!narrow && <p>{t('park.intro')}</p>}
                 {coarse && <p className="park-title-hint">{t('park.touchHint')}</p>}
@@ -809,12 +853,10 @@ function ParkWalk({
                 className="park-drawer-tab"
                 aria-expanded={panelOpen}
                 aria-controls="park-drawer"
-                aria-label={panelOpen ? t('park.closePanel') : t('park.openPanel')}
+                aria-label={t('park.openPanel')}
                 onClick={() => {
-                  setPanelOpen((open) => {
-                    if (!open) setSelected(null);
-                    return !open;
-                  });
+                  setSelected(null);
+                  setPanelOpen(true);
                 }}
               >
                 <span className="park-drawer-tab-pill" aria-hidden="true">

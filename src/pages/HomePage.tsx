@@ -6,6 +6,7 @@ import { api } from '../api.ts';
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { LanternBranch } from '../components/LanternBranch.tsx';
 import { useT } from '../i18n.ts';
 import { useAsync, useNarrow, useTitle } from '../lib/hooks.ts';
 import { IslandsMap } from './IslandsMap.tsx';
@@ -26,9 +27,6 @@ export default function HomePage() {
     }
     return map;
   }, [parks]);
-  const totalLanterns = parks.status === 'ready'
-    ? parks.data!.parks.reduce((sum, p) => sum + p.lanterns, 0)
-    : 0;
 
   return (
     <>
@@ -57,34 +55,11 @@ export default function HomePage() {
             <IslandsMap layout={layout ?? 'province'} />
             <div className="home-hero-fade" aria-hidden="true" />
             <section className="home-plain-col" aria-labelledby="home-title">
-              <div className="home-plain-head">
+              <LanternBranch />
+              <div className="home-plain-words">
                 <h1 id="home-title">{t('home.title')}</h1>
                 <p className="home-plain-lead">{t('home.intro')}</p>
-              </div>
-              <ol className="home-plain-steps">
-                <li>
-                  <span className="home-plain-num" aria-hidden="true">1</span>
-                  <span>{t('home.step1')}</span>
-                </li>
-                <li>
-                  <span className="home-plain-num" aria-hidden="true">2</span>
-                  <span>{t('home.step2')}</span>
-                </li>
-                <li>
-                  <span className="home-plain-num" aria-hidden="true">3</span>
-                  <span>{t('home.step3')}</span>
-                </li>
-              </ol>
-              <div className="home-plain-bottom">
                 <DatesTodayStrip inline />
-                <p className="home-plain-count">
-                  <GoldDot />
-                  <span>
-                    {totalLanterns > 0
-                      ? t('home.lanternsGlowing', { count: totalLanterns })
-                      : t('home.freeNote')}
-                  </span>
-                </p>
               </div>
             </section>
           </div>
