@@ -22,7 +22,7 @@ describe('park layouts', () => {
     const list = (await read('/api/parks')) as ParkList;
     expect(list.layout).toBe('province');
     expect(list.parks).toHaveLength(101);
-    expect(list.parks.find((p) => p.code === 'cebu')).toEqual({ code: 'cebu', open: true, lanterns: 50 });
+    expect(list.parks.find((p) => p.code === 'cebu')).toEqual({ code: 'cebu', open: true, lanterns: 50, trees: 50, groves: 1 });
   });
 
   it('are switched by superadmins only, in the admin app', async () => {

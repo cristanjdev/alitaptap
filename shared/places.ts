@@ -123,6 +123,9 @@ export function isParkCode(code: unknown): code is string {
   return typeof code === 'string' && (BY_CODE.has(code) || ISLAND_BY_CODE.has(code));
 }
 
+/** A park that is no place of its own: abroad, or no place given. */
+export const isSpecialPark = (code: string): boolean => code === 'elsewhere' || getPlace(code)?.kind === 'special';
+
 export function parkName(code: string | null | undefined): string | null {
   if (!code) return null;
   return ISLAND_BY_CODE.get(code)?.name ?? BY_CODE.get(code)?.name ?? null;

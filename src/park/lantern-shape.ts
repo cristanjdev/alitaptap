@@ -22,7 +22,8 @@ export const WINDOW = 0.665;
 /** Half the width of the pieces of shade that have a window in them. */
 const PANEL = 0.8;
 
-const onShade = (x: number): number => Math.sqrt(SHADE_RADIUS * SHADE_RADIUS - x * x);
+/** How far forward the shade's wall is, `x` to the side of its middle. */
+export const onShade = (x: number): number => Math.sqrt(SHADE_RADIUS * SHADE_RADIUS - x * x);
 
 /** The round shade with its windows towards +z and -z, around y = 0. The panes tile as on a cylinder. */
 export function shadeWithWindows(aside = 10, perSide = 12): THREE.BufferGeometry {
@@ -88,8 +89,8 @@ export function shadeWithWindows(aside = 10, perSide = 12): THREE.BufferGeometry
 }
 
 /** The brass edge of the window, curved with the shade. */
-export function windowRing(tubeSides = 8, around = 44): THREE.BufferGeometry {
-  const ring = new THREE.TorusGeometry(WINDOW + 0.012, 0.03, tubeSides, around);
+export function windowRing(tubeSides = 8, around = 44, radius = WINDOW + 0.012, tube = 0.03): THREE.BufferGeometry {
+  const ring = new THREE.TorusGeometry(radius, tube, tubeSides, around);
   const position = ring.getAttribute('position');
   for (let i = 0; i < position.count; i++) position.setZ(i, position.getZ(i) + onShade(position.getX(i)));
   return ring;

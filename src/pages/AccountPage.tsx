@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { memorialPath, withLang } from '../../shared/paths.ts';
+import { memorialPath, parkPath, withLang } from '../../shared/paths.ts';
 import type { OwnPet } from '../../shared/types.ts';
 import { api, errorKey } from '../api.ts';
 import { DeleteAccount } from '../components/DeleteAccount.tsx';
@@ -19,6 +19,11 @@ type State =
   | { status: 'signedOut' }
   | { status: 'ready'; email: string; pets: OwnPet[] }
   | { status: 'error'; error: unknown };
+
+/** The park with this pet's tree, if it has one. */
+const treePark = (pet: OwnPet): string | null =>
+  // An older database doesn't say: a province's link leads to the park in use now.
+  pet.park !== undefined ? pet.park : pet.visibility === 'public' && pet.status === 'published' ? pet.place : null;
 
 /** /sign-in: the sign-in form, and once signed in, "Your memorials". */
 export default function AccountPage() {
@@ -175,6 +180,12 @@ export default function AccountPage() {
                           </span>
                         </Link>
                         <div className="account-pet-foot">
+                          {treePark(pet) && (
+                            <Link to={parkPath(treePark(pet)!, lang, pet.slug)} state={{ visit: true }} className="account-pet-tree">
+                              <Icon name="tree" size={17} />
+                              <span>{t('park.visitTree', { name: pet.name })}</span>
+                            </Link>
+                          )}
                           <Link to={memorialPath(pet.slug, lang)} className="account-pet-link">
                             {t('park.openMemorial')}
                           </Link>

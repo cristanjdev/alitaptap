@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { draw, signedIn } from './render.ts';
+import type { Lantern } from '../../shared/types.ts';
 import { Header } from '../../src/components/Header.tsx';
+import { ParkKeys, ParkSheet, ParkSign } from '../../src/components/ParkSign.tsx';
 import AccountPage from '../../src/pages/AccountPage.tsx';
 import DatesTodayPage from '../../src/pages/DatesTodayPage.tsx';
 import EditPage from '../../src/pages/EditPage.tsx';
@@ -14,6 +17,14 @@ import RemindersOffPage from '../../src/pages/RemindersOffPage.tsx';
 import SearchPage from '../../src/pages/SearchPage.tsx';
 
 const LOADING = 'loading';
+
+it('the loading state finds its drawing, screen and words in index.html', () => {
+  const page = readFileSync('index.html', 'utf8');
+  const code = readFileSync('src/components/Loading.tsx', 'utf8');
+  const needed = [...code.matchAll(/(?:href="#|getElementById\(')([\w-]+)/g)].map((match) => match[1]);
+  expect(needed).toHaveLength(4);
+  for (const id of needed) expect(page.split(`id="${id}"`)).toHaveLength(2);
+});
 
 describe('pages, as they first appear', () => {
   it.each([
@@ -72,5 +83,40 @@ describe('pages, as they first appear', () => {
   it('works under /fil too', () => {
     signedIn(false);
     expect(draw(MakePage, '/fil/make', '/fil/make')).not.toBe('');
+  });
+});
+
+describe("the park's sign", () => {
+  const pet = (name: string, born: number): Lantern =>
+    ({ slug: `${name.toLowerCase()}-b3sw5h`, name, species: 'aspin', photo: null, born: null, passed: null, bornYear: born, passedYear: 2026 }) as unknown as Lantern;
+  const nothing = () => undefined;
+  const sign = { title: 'Mindanao island park', empty: 'No lanterns here yet.', trees: 3, onWalk: nothing, onList: nothing, children: null };
+  const pets = [pet('Tisoy', 2019), pet('Bantay', 2014)];
+
+  it('has a way to walk to each of the nearest pets, nearest at the top, and to see them all', () => {
+    const html = draw(() => <ParkSign {...sign} id="s" pets={pets} away={false} onPoint={nothing} />);
+    expect(html).toContain("Walk there to Bantay's lantern");
+    // Pointed at, a photo says the name and "Walk there", and nothing else.
+    expect(html).toMatch(/park-sign-plate"><strong>Bantay<\/strong><span class="park-sign-go">Walk there<svg/);
+    expect(html).toMatch(/data-place="1"[^>]*>.*?Tisoy's lantern/);
+    expect(html).toContain('3 trees');
+    expect(html).toContain('See all');
+    expect(html).not.toContain('No lanterns here yet.');
+  });
+
+  it('offers to make a memorial in a park without lanterns, on a phone too', () => {
+    for (const html of [
+      draw(() => <ParkSign {...sign} id="s" pets={[]} away={false} onPoint={nothing} />),
+      draw(() => <ParkSheet {...sign} id="s" pets={[]} hint={null} open onClose={nothing} />),
+    ]) {
+      expect(html).toContain('No lanterns here yet.');
+      expect(html).toContain('href="/make"');
+      expect(html).not.toContain('See all');
+    }
+  });
+
+  it('says how to move by keys, or by thumb on a touch screen', () => {
+    expect(draw(() => <ParkKeys shown touch={false} />)).toMatch(/<kbd>W A S D<\/kbd>Walk/);
+    expect(draw(() => <ParkKeys shown touch />)).toContain('Thumb stick to walk');
   });
 });

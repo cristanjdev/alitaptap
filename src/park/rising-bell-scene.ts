@@ -1,6 +1,9 @@
 import * as THREE from 'three';
-import { CLOSEUP_FOV, CLOSEUP_YAW, closeupDistance, closeupOffsetY, closeupPose, LANTERN_SCALE, STRING_TOP } from './lantern-flight.ts';
+import type { Favourite } from '../../shared/types.ts';
+import { CLOSEUP_FOV, CLOSEUP_YAW, closeupDistance, closeupOffsetY, closeupPose, doorRoom, glide, LANTERN_SCALE, NEARING, STRING_TOP, type Glide, type Insets } from './lantern-flight.ts';
 import { LEDGE_RADIUS, LEDGE_Y, PHOTO_RADIUS, PHOTO_Y, PHOTO_Z, SHADE_HEIGHT, SHADE_RADIUS, SHADE_Y, shadeWithWindows, windowBevel, windowRing } from './lantern-shape.ts';
+import { DOOR_OPEN, moveDoor, moveSway, newDoor, newSway, type DoorWish } from './lantern-door.ts';
+import { buildInside, type LanternInside } from './lantern-inside.ts';
 import { drawBack, plainBack, type LanternBack } from './lantern-words.ts';
 import { LANTERN_HEIGHT, LANTERN_HEIGHT_STEP } from './layout.ts';
 import { CROWN, lanternBough, TREE_HEIGHT, treeCrown, treeSprouts, treeWood } from './tree-shape.ts';
@@ -33,8 +36,10 @@ export interface RisingBellSceneOptions {
   showParkGround?: boolean;
   /** Before its light wakes, hang without swaying, as the park's lantern it fades from and into. */
   hangStill?: boolean;
-  /** Optional top/bottom UI overlay heights (CSS px) to keep the full lantern framed between them. */
-  safeInsets?: { top: number; bottom: number };
+  /** The room to leave for the controls and words over the picture, so the whole lantern shows. */
+  safeInsets?: Insets;
+  /** The photo's frame is a door, with what people left behind it. */
+  opens?: boolean;
 }
 
 export interface RisingBellFrameState {
@@ -51,20 +56,38 @@ export interface RisingBellFrameState {
   /** Camera zoom factor (1 = default, >1 zooms in, <1 zooms out). */
   zoom?: number;
   calm: boolean;
+  /** What the door should do, and whether it is in a hurry. */
+  door?: DoorWish;
+  hurry?: boolean;
 }
+
+export type { DoorWish };
+
+/** A place in the picture, in CSS px from its top left corner. */
+export type Spot = [x: number, y: number];
+
+/** What the pointer is on: the lantern, or when it is open its door, or what is inside. */
+export type Aim = 'lantern' | 'door' | 'inside' | null;
 
 export interface RisingBellSceneController {
   ready: Promise<void>;
   /** Compiles shaders and uploads textures in the background, so the first frame is quick. */
   warmUp: () => Promise<void>;
   resize: (width: number, height: number) => void;
-  setSafeInsets: (insets: { top: number; bottom: number } | undefined) => void;
+  setSafeInsets: (insets: Insets | undefined) => void;
   renderFrame: (state: RisingBellFrameState) => void;
   updatePortrait: (src: string | null, fallback: string, source?: CanvasImageSource | null) => Promise<void>;
   updatePlaque: (nextName: string, nextSub: string) => void;
   updateBack: (back: LanternBack) => void;
   /** How many lights and sampaguita were left here. */
   setOfferings: (lights: number, sampaguita: number) => void;
+  /** Everything behind the door: how many of each, and what the pet's favourite thing is. */
+  setGifts: (lights: number, sampaguita: number, favourite: number, thing: Favourite | null) => void;
+  /** How far the door is open, 0 to 1. */
+  doorShare: () => number;
+  aimAt: (x: number, y: number) => Aim;
+  /** Where the word for the door goes, as last drawn. Null without a door. */
+  wordSpot: () => Spot | null;
   spawnBurst: (kind: 'firefly' | 'sampaguita' | 'favourite', reducedMotion: boolean) => void;
   dispose: () => void;
 }
@@ -94,6 +117,8 @@ interface Visitor {
   from: THREE.Vector3;
   side: number;
   age: number;
+  /** Through the open door, not under the eaves. */
+  inside: boolean;
 }
 
 /** Fireflies that come while the lantern wakes, and lights that can wander inside it. */
@@ -460,6 +485,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     showParkGround = false,
     hangStill = false,
     safeInsets,
+    opens = false,
   } = options;
 
   const renderer = new THREE.WebGLRenderer({
@@ -830,6 +856,9 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
         depthWrite: false,
       }),
     );
+    // Drawn as if a little nearer, so the curve of the shade does not cut a straight edge into its light.
+    glow.material.polygonOffset = true;
+    glow.material.polygonOffsetUnits = -9000;
     glow.position.set(0, -0.002, -0.019);
     glow.scale.set(baseScale, baseScale, 1);
 
@@ -867,9 +896,28 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   const discGeo = new THREE.CircleGeometry(PHOTO_RADIUS + 0.004, 64);
   const bevelGeo = windowBevel(64);
   const windowGeo = windowRing(12, 72);
+  let locket: LanternInside | null = null;
   for (const [turn, material] of [[0, matPhoto], [Math.PI, matWords]] as const) {
     const face = new THREE.Group();
     face.rotation.y = turn;
+    altar.add(face);
+    if (opens && turn === 0) {
+      locket = buildInside(face, matPhoto, {
+        wood: matNarra,
+        darkWood: matDarkWood,
+        brass: matBrass,
+        petal: matPetal,
+        center: matCenter,
+        portrait: portraitTex,
+        paper: capizCylTex,
+        glow: fireflyGlowTex,
+        flyBody: matFireflyBody,
+        flyWing: matFireflyWing,
+        shade: shadeWithWindows(),
+        flash: fireflyFlash,
+      });
+      continue;
+    }
     const bevel = new THREE.Mesh(bevelGeo, matNarra);
     bevel.position.y = SHADE_Y;
     const disc = new THREE.Mesh(discGeo, material);
@@ -877,7 +925,6 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     const edge = new THREE.Mesh(windowGeo, matBrass);
     edge.position.y = SHADE_Y;
     face.add(bevel, disc, edge);
-    altar.add(face);
   }
 
   // Sampaguita resting on the ledge, against the foot of the shade
@@ -946,6 +993,11 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   goldBand.rotation.x = Math.PI / 2;
   goldBand.position.y = 0.78;
   shade.add(dome, cyl, botRing, goldBand);
+  // Its outline, only for the pointer.
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 1.12, 1.95, 20), matDarkWood);
+  body.position.y = 0.12;
+  body.visible = false;
+  altar.add(body);
   altar.add(shade);
 
   // The light it gives to the air around it
@@ -965,10 +1017,12 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     return { rig, from: new THREE.Vector3(side * (2.6 + i * 0.35), 1.5 - i * 0.75, 0.4 + (i % 3) * 0.7), side };
   });
   const visitors: Visitor[] = [];
+  /** Where one that comes through the open door is when it joins the others. */
+  const WITHIN = (side: number) => [side * 0.12, 0.16, 0.2] as const;
   /** Where a firefly is on its way in, `k` 0 to 1: a loose curve that ends at the edge of the shade. */
-  const wayIn = (from: THREE.Vector3, side: number, k: number, out: THREE.Vector3): THREE.Vector3 => {
+  const wayIn = (from: THREE.Vector3, side: number, k: number, out: THREE.Vector3, inside: boolean): THREE.Vector3 => {
     const e = smooth(0, 1, k);
-    const end = [side * 1.0, 0.72, 0.52] as const;
+    const end = inside ? WITHIN(side) : ([side * 1.0, 0.72, 0.52] as const);
     const loop = Math.sin(e * Math.PI);
     return out.set(
       from.x + (end[0] - from.x) * e + loop * side * 0.45 + Math.sin(k * 11) * 0.09 * (1 - e),
@@ -978,16 +1032,16 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   };
   const spotNow = new THREE.Vector3();
   const spotSoon = new THREE.Vector3();
-  const flyIn = (rig: Visitor['rig'], from: THREE.Vector3, side: number, k: number, time: number) => {
-    wayIn(from, side, k, spotNow);
-    wayIn(from, side, Math.min(1, k + 0.03), spotSoon);
+  const flyIn = (rig: Visitor['rig'], from: THREE.Vector3, side: number, k: number, time: number, inside = false) => {
+    wayIn(from, side, k, spotNow, inside);
+    wayIn(from, side, Math.min(1, k + 0.03), spotSoon, inside);
     rig.group.position.copy(spotNow);
     rig.group.rotation.y = Math.atan2(spotSoon.x - spotNow.x, spotSoon.z - spotNow.z);
     const flap = Math.sin(time * 46 + side) * 0.6;
     rig.wingL.rotation.z = 0.2 + flap;
     rig.wingR.rotation.z = -0.2 - flap;
     // Out of the dark, and in behind the paper.
-    const seen = smooth(0, 0.18, k) * (1 - smooth(0.88, 1, k));
+    const seen = smooth(0, 0.18, k) * (inside ? 1 - 0.35 * smooth(0.6, 1, k) : 1 - smooth(0.88, 1, k));
     rig.group.scale.setScalar(0.4 + 0.6 * seen);
     rig.glow.material.opacity = 0.95 * seen;
   };
@@ -1078,7 +1132,19 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   let disposed = false;
 
   let lastSpin = 0;
+  const door = newDoor();
+  const sway = newSway();
+  /** 0 to 1 as the camera makes room for the open door. */
+  let room = 0;
+  let roomRight = 0;
+  const isOpen = () => locket !== null && door.angle > DOOR_OPEN * 0.45;
   const spawnBurst = (kind: 'firefly' | 'sampaguita' | 'favourite', reducedMotion: boolean) => {
+    if (kind !== 'firefly' && isOpen() && !reducedMotion) {
+      // One gift falls once: through the door, and not down onto the ledge as well.
+      locket!.gifts.drop(kind);
+      settledFlowers = flowers.length;
+      return;
+    }
     if (kind === 'sampaguita') {
       sampPulse = 1.2;
       // The count may have come first and put it there already: let that one fall instead.
@@ -1098,7 +1164,9 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
       const rig = buildFireflyBody('#F6F48A', 0.66);
       const side = visitors.length % 2 ? -1 : 1;
       scene.add(rig.group);
-      visitors.push({ rig, from: new THREE.Vector3(side * 1.1, -1.9, 3.1), side, age: 0 });
+      const inside = isOpen();
+      if (inside) locket!.gifts.awaitLight();
+      visitors.push({ rig, from: new THREE.Vector3(side * 1.1, -1.9, 3.1), side, age: 0, inside });
       return;
     }
     flareBoost = 2;
@@ -1214,12 +1282,13 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
 
   let viewW = 1;
   let viewH = 1;
-  let targetSafeInsets: { top: number; bottom: number } | undefined = safeInsets ? { ...safeInsets } : undefined;
-  let currentSafeInsets: { top: number; bottom: number } | undefined = safeInsets ? { ...safeInsets } : undefined;
+  let targetSafeInsets: Insets | undefined = safeInsets;
+  let currentSafeInsets: Insets | undefined = safeInsets;
+  const framing: Record<keyof Insets, Glide> = { top: { at: 0, speed: 0 }, bottom: { at: 0, speed: 0 }, aside: { at: 0, speed: 0 } };
 
   const applyCameraProjection = () => {
     camera.aspect = viewW / viewH;
-    const offsetX = viewOffsetX !== 0 ? viewW * viewOffsetX : 0;
+    const offsetX = viewW * viewOffsetX - (currentSafeInsets?.aside ?? 0) - roomRight;
     const offsetY = currentSafeInsets ? closeupOffsetY(currentSafeInsets) : 0;
     if (Math.abs(offsetX) > 0.01 || Math.abs(offsetY) > 0.01) {
       camera.setViewOffset(viewW, viewH, offsetX, offsetY, viewW, viewH);
@@ -1236,34 +1305,41 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     applyCameraProjection();
   };
 
-  const setSafeInsets = (insets: { top: number; bottom: number } | undefined) => {
+  const setSafeInsets = (insets: Insets | undefined) => {
     if (!insets) {
       targetSafeInsets = undefined;
       currentSafeInsets = undefined;
       applyCameraProjection();
       return;
     }
-    targetSafeInsets = { top: insets.top, bottom: insets.bottom };
+    targetSafeInsets = insets;
     if (!currentSafeInsets) {
-      currentSafeInsets = { top: insets.top, bottom: insets.bottom };
+      currentSafeInsets = insets;
       applyCameraProjection();
     }
   };
 
-  const renderFrame = ({ wake, spin = 0, time, dt, orbitYaw, orbitPitch, zoom = 1, calm }: RisingBellFrameState) => {
+  const renderFrame = ({ wake, spin = 0, time, dt, orbitYaw, orbitPitch, zoom = 1, calm, door: wish = 'shut', hurry = false }: RisingBellFrameState) => {
     if (disposed) return;
+    moveDoor(door, locket ? wish : 'shut', dt, { calm, quick: hurry });
+    if (calm) Object.assign(sway, newSway());
+    else moveSway(sway, door, dt);
+    const share = Math.min(1, door.angle / DOOR_OPEN);
 
     // Smoothly ease safe-area insets (e.g., when the bottom drawer slides open/closed)
     // so camera framing & vertical offset glide seamlessly without a single-frame snap or flicker.
-    if (targetSafeInsets && currentSafeInsets) {
-      const dTop = targetSafeInsets.top - currentSafeInsets.top;
-      const dBot = targetSafeInsets.bottom - currentSafeInsets.bottom;
-      if (Math.abs(dTop) > 0.05 || Math.abs(dBot) > 0.05) {
-        const k = calm ? 1 : 1 - Math.exp(-dt * 11);
-        currentSafeInsets.top = Math.abs(dTop) < 0.08 ? targetSafeInsets.top : currentSafeInsets.top + dTop * k;
-        currentSafeInsets.bottom = Math.abs(dBot) < 0.08 ? targetSafeInsets.bottom : currentSafeInsets.bottom + dBot * k;
-        applyCameraProjection();
+    if (targetSafeInsets && currentSafeInsets && currentSafeInsets !== targetSafeInsets) {
+      const next = { ...currentSafeInsets };
+      let left = 0;
+      for (const side of ['top', 'bottom', 'aside'] as const) {
+        framing[side].at = next[side];
+        next[side] = glide(framing[side], targetSafeInsets[side], NEARING, dt);
+        left = Math.max(left, Math.abs(targetSafeInsets[side] - next[side]), Math.abs(framing[side].speed) * 0.05);
       }
+      const there = calm || left < 0.05;
+      if (there) for (const one of Object.values(framing)) one.speed = 0;
+      currentSafeInsets = there ? targetSafeInsets : next;
+      applyCameraProjection();
     }
 
     const raw = Math.max(0, Math.min(1, wake));
@@ -1281,6 +1357,8 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     sampPulse = Math.max(0, sampPulse - dt * 0.6);
     const breath = calm ? 0 : Math.sin(time * 1.6) * 0.03 * p;
     innerLight.intensity = 0.65 + p * 2.4 + flareBoost * 0.9;
+    // With the door open, its light also falls on what is inside.
+    innerLight.position.set(0, 0.92 - 0.5 * share, 0.28 + 0.1 * share);
     trunkFill.intensity = 2.3 + p * 0.8 + flareBoost * 0.5;
     matCapizCyl.emissiveIntensity = 0.16 + p * (0.98 + breath) + flareBoost * 0.35;
     matPetal.emissiveIntensity = 0.16 + p * 0.12 + sampPulse * 0.45;
@@ -1308,12 +1386,16 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
       const v = visitors[i]!;
       v.age += dt;
       if (v.age < VISIT_SECONDS) {
-        flyIn(v.rig, v.from, v.side, v.age / VISIT_SECONDS, time);
+        flyIn(v.rig, v.from, v.side, v.age / VISIT_SECONDS, time, v.inside);
         continue;
       }
       scene.remove(v.rig.group);
       v.rig.glow.material.dispose();
       visitors.splice(i, 1);
+      if (v.inside) {
+        locket?.gifts.lightIn(...WITHIN(v.side));
+        continue;
+      }
       flareBoost = 2;
       sparks('firefly', 9);
     }
@@ -1339,6 +1421,8 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
       }
     }
 
+    locket?.update({ angle: door.angle, latch: door.latch, light: 0.3 + 0.7 * p, time, dt, calm });
+
     // Before it wakes it hangs still, like the park's lantern it fades from and into.
     const liveliness = hangStill ? p : 1;
     swing.rotation.y = spin + (calm ? 0 : Math.sin(time * 0.5) * 0.045 * liveliness);
@@ -1355,6 +1439,10 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
       plaque.rotation.z = 0;
     }
 
+    // It gives way to the door: a lean, and a small turn against the swing.
+    swing.rotation.z += sway.lean * liveliness;
+    swing.rotation.y += sway.turn * liveliness;
+
     let dist: number;
     if (currentSafeInsets) {
       // The whole lantern, inside the unobstructed band between the UI overlays.
@@ -1362,6 +1450,17 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     } else {
       const aspectPad = Math.max(1, 1.32 / Math.max(0.85, camera.aspect));
       dist = (5.5 - 0.3 * p) * aspectPad * distanceScale;
+    }
+    if (locket && currentSafeInsets) {
+      const to = wish === 'open' ? 1 : 0;
+      room = calm ? to : room + (to - room) * (1 - Math.exp(-dt * (hurry ? 14 : 3.4)));
+      if (Math.abs(to - room) < 0.0005) room = to;
+      const need = doorRoom(viewW, viewH, currentSafeInsets, dist);
+      dist *= 1 + (need.back - 1) * room;
+      if (Math.abs(need.right * room - roomRight) > 0.01) {
+        roomRight = need.right * room;
+        applyCameraProjection();
+      }
     }
     dist = Math.max(2.3, dist / Math.max(0.42, zoom));
     const swayYaw = orbitYaw + (calm ? 0 : Math.sin(time * 0.45) * 0.02 * liveliness);
@@ -1464,6 +1563,23 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     renderer.render(scene, camera);
   };
 
+  const caster = new THREE.Raycaster();
+  const pointed = new THREE.Vector2();
+  const hit = (thing: THREE.Object3D) => caster.intersectObject(thing, false)[0];
+  const aimAt = (x: number, y: number): Aim => {
+    if (!locket) return null;
+    caster.setFromCamera(pointed.set((x / viewW) * 2 - 1, 1 - (y / viewH) * 2), camera);
+    if (!isOpen()) return hit(body) ? 'lantern' : null;
+    if (hit(locket.leafHit)) return 'door';
+    if (hit(locket.opening)) return 'inside';
+    return hit(body) ? 'lantern' : null;
+  };
+  const place = new THREE.Vector3();
+  const spotOf = (thing: THREE.Object3D): Spot => {
+    thing.getWorldPosition(place).project(camera);
+    return [((place.x + 1) / 2) * viewW, ((1 - place.y) / 2) * viewH];
+  };
+
   let warming: Promise<void> | null = null;
   const warmUp = () => {
     warming ??= (async () => {
@@ -1488,7 +1604,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   };
 
   const free = () => {
-
+    locket?.dispose();
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
     scene.traverse((obj) => {
@@ -1532,6 +1648,10 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     updatePlaque,
     updateBack,
     setOfferings,
+    setGifts: (lights, sampaguita, favourite, thing) => locket?.gifts.set(lights, sampaguita, favourite, thing),
+    doorShare: () => Math.min(1, door.angle / DOOR_OPEN),
+    aimAt,
+    wordSpot: () => locket && spotOf(isOpen() ? locket.spots.open : locket.spots.shut),
     spawnBurst,
     dispose,
   };

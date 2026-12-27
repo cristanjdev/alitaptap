@@ -1,7 +1,7 @@
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { loadCharacterGlbRig, type CharacterFrameState, type CharacterRig } from './character-loader.ts';
+import { emptyRig, lampsOf, loadCharacterGlbRig, prepareToDraw, type CharacterFrameState, type CharacterRig } from './character-loader.ts';
 import type { CharacterId } from './characters.ts';
 import type { ParkController } from './controller.ts';
 import { BENCH_SEAT_HEIGHT } from './layout.ts';
@@ -1074,34 +1074,45 @@ export function Avatar({
   controller,
   character,
   reducedMotion,
+  onReady,
 }: {
   controller: ParkController;
   character: CharacterId;
   reducedMotion: boolean;
+  /** The character is there to be seen. */
+  onReady: () => void;
 }) {
-  const proceduralRig = useMemo(() => buildCharacter(character), [character]);
-  const [glbRig, setGlbRig] = useState<CharacterRig | null>(null);
-  const rig = glbRig ?? proceduralRig;
+  const [rig, setRig] = useState<CharacterRig>(emptyRig);
+  const { gl, scene, camera } = useThree();
+  const ready = useRef(onReady);
+  ready.current = onReady;
 
+  // The character before stays until the new one is here, so the visitor never sees one turn into another.
   useEffect(() => {
     let live = true;
-    let loaded: CharacterRig | null = null;
-    setGlbRig(null);
-    void loadCharacterGlbRig(character).then((next) => {
+    void loadCharacterGlbRig(character).then(async (loaded) => {
+      const next = loaded ?? buildCharacter(character);
+      if (live) {
+        // The lamp of the character before is still there, and this one takes its place.
+        const lamps = lampsOf(next.root);
+        for (const lamp of lamps) lamp.visible = false;
+        const prepared = prepareToDraw(gl, next.root, camera, scene as THREE.Scene);
+        for (const lamp of lamps) lamp.visible = true;
+        await prepared;
+      }
       if (!live) {
-        next?.dispose();
+        next.dispose();
         return;
       }
-      loaded = next;
-      if (next) setGlbRig(next);
+      setRig(next);
+      ready.current();
     });
     return () => {
       live = false;
-      loaded?.dispose();
     };
-  }, [character]);
+  }, [character, gl, scene, camera]);
 
-  useEffect(() => () => proceduralRig.dispose(), [proceduralRig]);
+  useEffect(() => () => rig.dispose(), [rig]);
 
   const dust = useMemo(() => {
     const group = new THREE.Group();

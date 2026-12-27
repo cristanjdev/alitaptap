@@ -1,3 +1,4 @@
+import type { Favourite } from '../../shared/types.ts';
 import { CLOSEUP_LOOK_Y, CLOSEUP_PITCH, CLOSEUP_YAW } from './lantern-flight.ts';
 import type { LanternBack } from './lantern-words.ts';
 import type { Quality } from './quality.ts';
@@ -28,6 +29,9 @@ export interface CloseupPet {
   back: LanternBack;
   lights: number;
   sampaguita: number;
+  favourite: number;
+  /** The pet's favourite thing, as the family chose it. */
+  thing: Favourite | null;
 }
 
 /** The scene, built now if need be. Throws when the device gives no WebGL. */
@@ -50,7 +54,8 @@ export function openCloseup(holder: CloseupHolder, pet: CloseupPet, quality: Qua
     lookAtY: CLOSEUP_LOOK_Y,
     showParkGround: true,
     hangStill: true,
-    safeInsets: { top: 120, bottom: 144 },
+    opens: true,
+    safeInsets: { top: 120, bottom: 144, aside: 0 },
   });
   holder.current = { canvas, controller };
   return holder.current;

@@ -1,4 +1,4 @@
-import { lifeSpanYears, type LifeSpan } from '../../shared/dates.ts';
+import { lifeSpanText, type LifeSpan } from '../../shared/dates.ts';
 import type { Lang } from '../../shared/types.ts';
 import type { TFunction } from 'i18next';
 import type { DeathWording } from '../../shared/types.ts';
@@ -39,12 +39,8 @@ export function goneNarrative(
   return { text: t(`memorial.goneNarrative.undated.${key}`), isPlaceholder: false };
 }
 
-/** "2012 – 2024", "2012", or "" when no year is known. */
-export function lifeYears(pet: LifeSpan): string {
-  const { from, to } = lifeSpanYears(pet);
-  if (from && to) return from === to ? from : `${from} – ${to}`;
-  return from ?? to ?? '';
-}
+/** "2012 – 2024", "November – December 2026" within one year, or "" when nothing is known. */
+export const lifeYears = (pet: LifeSpan, lang: Lang): string => lifeSpanText(pet, locale(lang));
 
 /** "Oct 30, 2017", short enough for the back of a lantern. */
 export function shortDate(iso: string, lang: Lang): string {

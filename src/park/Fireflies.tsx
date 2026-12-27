@@ -82,6 +82,9 @@ const fragment = /* glsl */ `
   }
 `;
 
+/** The most fireflies around one tree. */
+const PER_TREE = 16;
+
 export function Fireflies({ layout, touch, count, reducedMotion }: { layout: ParkLayout; touch: ParkTouch; count: number; reducedMotion: boolean }) {
   const size = useThree((state) => state.size);
   const dpr = useThree((state) => state.viewport.dpr);
@@ -92,10 +95,12 @@ export function Fireflies({ layout, touch, count, reducedMotion }: { layout: Par
     const phases = new Float32Array(count);
     const sizes = new Float32Array(count);
     const lanternTrees = layout.trees.filter((t) => t.lanterns);
+    // Most gather at the lanterns, but no swarm where there are only a few trees.
+    let gathering = lanternTrees.length * PER_TREE;
     for (let i = 0; i < count; i++) {
       let x: number;
       let z: number;
-      if (i % 5 < 3 && lanternTrees.length) {
+      if (i % 5 < 3 && gathering-- > 0) {
         const tree = lanternTrees[Math.floor(next() * lanternTrees.length)]!;
         const angle = next() * Math.PI * 2;
         const r = 1 + next() * 4;

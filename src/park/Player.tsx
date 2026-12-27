@@ -19,9 +19,9 @@ import {
 import {
   closeupDistance,
   closeupLens,
-  closeupOffsetY,
   closeupPose,
   easeInOut,
+  easeInsets,
   flightSeconds,
   flightShot,
   plainLens,
@@ -644,16 +644,12 @@ export function Player({
     }
 
     const settle = state.insets ? 1 - Math.exp(-11 * dt) : 1;
-    const insets = state.insets ?? flight.insets;
-    state.insets = {
-      top: insets.top + (flight.insets.top - insets.top) * settle,
-      bottom: insets.bottom + (flight.insets.bottom - insets.bottom) * settle,
-    };
+    state.insets = easeInsets(state.insets ?? flight.insets, flight.insets, settle);
     const { view } = flight;
     const pose = closeupPose(closeupDistance(view.width, view.height, state.insets));
     const to = shotOf(
       poseInPark(pose, spot, Math.atan2(spot.x - tree.x, spot.z - tree.z)),
-      closeupLens(view, canvas, closeupOffsetY(state.insets)),
+      closeupLens(view, canvas, state.insets),
     );
 
     flight.progress = clamp(flight.progress + (flight.toLantern ? dt : -dt) / state.seconds, 0, 1);

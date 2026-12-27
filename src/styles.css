@@ -697,18 +697,6 @@ textarea::placeholder {
   color: var(--muted);
 }
 
-.link-like {
-  border: 0;
-  background: none;
-  padding: 0;
-  text-align: left;
-  color: inherit;
-}
-
-.link-like:hover {
-  text-decoration: underline;
-}
-
 .field-label {
   font-size: 14px;
   font-weight: 700;
@@ -778,69 +766,6 @@ textarea::placeholder {
 .portrait.rounded {
   border-radius: 14px;
   box-shadow: 0 2px 8px rgba(58, 46, 40, 0.08);
-}
-
-.pet-rows {
-  margin: 0 -10px;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.pet-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 8px 10px;
-  border-radius: 18px;
-  transition: background 0.16s ease;
-}
-
-.pet-row:hover {
-  background: var(--pearl);
-}
-
-.pet-row:hover .btn-outline {
-  background: var(--paper);
-  box-shadow: var(--shadow-xs);
-}
-
-.pet-row-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.pet-row-name {
-  display: inline-block;
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  line-height: 1.25;
-  color: var(--kape);
-  text-decoration: none;
-  transition: color 0.14s ease;
-}
-
-a.pet-row-name:hover,
-button.pet-row-name:hover {
-  color: var(--link);
-  text-decoration: none;
-}
-
-.pet-row-meta {
-  margin-top: 2px;
-  font-size: 13.5px;
-  line-height: 1.35;
-  color: var(--muted);
-}
-
-.pet-row .btn {
-  font-size: 14px;
-  font-weight: 600;
-  padding: 0 15px;
-  gap: 7px;
 }
 
 .chips {
@@ -3541,26 +3466,6 @@ button.pet-row-name:hover {
   cursor: default;
 }
 
-.see-in-park {
-  margin-top: 10px;
-  min-height: 44px;
-  padding: 0 18px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--link);
-  text-decoration: none;
-  transition: background 0.16s ease, color 0.16s ease;
-}
-
-.see-in-park:hover {
-  background: var(--gold-soft);
-  color: var(--kape);
-}
-
 .memorial-main {
   flex: 999 1 520px;
   min-width: 0;
@@ -3868,27 +3773,30 @@ button.pet-row-name:hover {
   }
 }
 
+/* The park's map: the island on its own, over the park. */
 .park-map-button {
   position: absolute;
   right: clamp(12px, 1.8vw, 24px);
-  top: calc(var(--park-top) + 8px);
+  top: calc(var(--park-top) + 4px);
   z-index: 3;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 28px;
   background: transparent;
   line-height: 0;
 }
 
+/* The opened map starts out exactly over the small one, so the two never show at once. */
+.park-map-button.is-open {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .park-map-button .park-map {
-  width: clamp(96px, 11vw, 140px);
+  width: clamp(112px, 10.5vw, 160px);
   height: auto;
   aspect-ratio: 1;
   display: block;
-}
-
-.park-map-button .park-map-base {
-  filter: drop-shadow(0 10px 22px rgba(4, 15, 21, 0.44));
 }
 
 .park-map {
@@ -3897,17 +3805,41 @@ button.pet-row-name:hover {
 }
 
 .park-map-base,
+.park-map-shadow,
+.park-map-shore,
 .park-map-me svg {
   display: block;
   width: 100%;
   height: 100%;
 }
 
-/* The visitor, over the map and inside its brass ring. Only ever moved, never repainted. */
+.park-map-base {
+  position: relative;
+}
+
+.park-map-shadow,
+.park-map-shore {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.park-map-shadow {
+  fill: rgba(2, 10, 16, 0.6);
+  transform: translateY(3.5%);
+  filter: blur(6px);
+}
+
+.interactive .park-map-shore,
+.interactive .park-map-base {
+  will-change: transform;
+}
+
+/* The visitor, over the map. Only ever moved, never repainted. */
 .park-map-me {
   position: absolute;
   inset: 0;
-  clip-path: circle(41.25%);
   pointer-events: none;
 }
 
@@ -3918,12 +3850,12 @@ button.pet-row-name:hover {
 
 @keyframes parkMapFoam {
   0%, 100% {
-    stroke-opacity: 0.42;
-    stroke-width: 1.8;
+    stroke-opacity: 0.3;
+    stroke-width: 1.4;
   }
   50% {
-    stroke-opacity: 0.72;
-    stroke-width: 2.8;
+    stroke-opacity: 0.52;
+    stroke-width: 2.2;
   }
 }
 
@@ -3939,8 +3871,8 @@ button.pet-row-name:hover {
 }
 
 .park-map-foam {
-  stroke-opacity: 0.5;
-  stroke-width: 2.2;
+  stroke-opacity: 0.36;
+  stroke-width: 2;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -3956,103 +3888,115 @@ button.pet-row-name:hover {
   }
 }
 
+/* Opened: the same island, large, with no box. A soft shade behind it keeps it clear of the park. */
 .park-map-open {
   position: absolute;
   right: clamp(12px, 1.8vw, 24px);
-  top: calc(var(--park-top) + 8px);
+  top: calc(var(--park-top) + 4px);
   z-index: 6;
-  max-width: calc(100% - 24px);
-  max-height: calc(100% - var(--park-top) - 20px);
-  padding: 20px 16px 14px;
-  border-radius: 26px;
-  background: rgba(15, 51, 69, 0.92);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  box-shadow: var(--shadow-dark);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  transform-origin: top right;
-  animation: menuIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.park-map-open[data-state='closing'] {
-  animation: menuOut 0.17s cubic-bezier(0.4, 0, 1, 1) forwards;
+.park-map-open::before {
+  content: '';
+  position: absolute;
+  inset: 0 -56px -40px;
+  background: radial-gradient(closest-side, rgba(5, 18, 26, 0.8), rgba(5, 18, 26, 0.46) 55%, rgba(5, 18, 26, 0));
   pointer-events: none;
 }
 
 .park-map-open .park-map {
-  width: min(320px, calc(100vw - 72px), calc(100dvh - var(--park-top) - 116px));
-  max-width: 100%;
+  width: min(420px, calc(100vw - 24px), calc(100dvh - var(--park-top) - 60px));
   height: auto;
   aspect-ratio: 1;
   display: block;
+  transform-origin: top right;
+  /* It waits for the large map to be drawn, then sets off gently. */
+  animation: parkMapGrow 0.36s cubic-bezier(0.4, 0, 0.2, 1) 0.07s backwards;
+}
+
+.park-map-open::before,
+.park-map-open p,
+.park-map-open .icon-button {
+  animation: parkMapFade 0.3s ease;
+}
+
+.park-map-open[data-state='closing'] {
+  pointer-events: none;
+}
+
+.park-map-open[data-state='closing'] .park-map {
+  animation: parkMapShrink 0.28s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.park-map-open[data-state='closing']::before,
+.park-map-open[data-state='closing'] p,
+.park-map-open[data-state='closing'] .icon-button {
+  animation: parkMapFade 0.2s ease reverse forwards;
+}
+
+@keyframes parkMapGrow {
+  from {
+    transform: scale(var(--small, 0.38));
+  }
+}
+
+@keyframes parkMapShrink {
+  to {
+    transform: scale(var(--small, 0.38));
+  }
+}
+
+@keyframes parkMapFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .park-map-open p {
+  position: relative;
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #e6ecea;
   text-align: center;
+  text-shadow: 0 1px 8px rgba(4, 15, 22, 0.9);
+}
+
+.park-map-mine {
+  margin-left: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.park-map-mine svg {
+  fill: #ffd45e;
+  stroke: #3a2008;
+  stroke-width: 0.6;
 }
 
 .park-map-open .icon-button {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: 0;
+  right: 0;
   width: 44px;
   height: 44px;
-  color: #fff;
+  color: #ffd984;
+}
+
+/* A phone on its side: the dock is where the words would go. */
+@media (max-height: 430px) {
+  .park-map-open p {
+    display: none;
+  }
 }
 
 .park-map.interactive {
   cursor: crosshair;
-}
-
-.keycaps {
-  display: grid;
-  grid-template-columns: repeat(3, 24px);
-  gap: 3px;
-  flex: none;
-}
-
-.keycaps span {
-  width: 24px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  border-radius: 6px;
-  background: var(--paper);
-  color: var(--kape);
-  border: 1px solid rgba(180, 214, 224, 0.16);
-  box-shadow: 0 1px 2px rgba(2, 10, 16, 0.36), inset 0 -2px 0 rgba(2, 10, 16, 0.42);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.keycaps .w {
-  grid-column: 2;
-}
-
-/* A starts the second row, so S and D follow it under W. */
-.keycaps .a {
-  grid-column: 1;
-}
-
-.legend-lines {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  font-size: 12.5px;
-  line-height: 1.4;
-  color: var(--muted);
-}
-
-.legend-lines strong {
-  color: var(--kape);
-  font-weight: 700;
 }
 
 .joystick {
@@ -4103,6 +4047,52 @@ button.pet-row-name:hover {
   color: #fff;
   font-size: 13.5px;
   font-weight: 500;
+}
+
+/* A new pet's tree stands and its lantern is lit: one line, and on to the share card. */
+.park-planted {
+  position: absolute;
+  inset: auto 0 calc(clamp(28px, 8dvh, 72px) + env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  padding: 0 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  pointer-events: none;
+}
+
+.park-planted p {
+  margin: 0;
+  color: #fff3d6;
+  font-family: var(--serif);
+  font-size: clamp(22px, 2.6vw, 32px);
+  line-height: 1.25;
+  font-weight: 600;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  text-shadow: 0 2px 16px rgba(4, 15, 22, 0.95), 0 0 3px rgba(4, 15, 22, 0.8);
+  animation: parkPlanted 0.9s ease both;
+}
+
+.park-planted .btn {
+  pointer-events: auto;
+  animation: parkPlanted 0.9s ease 0.35s both;
+}
+
+@keyframes parkPlanted {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .park-planted p,
+  .park-planted .btn {
+    animation: none;
+  }
 }
 
 .park-dock-row {
@@ -4254,10 +4244,12 @@ button.pet-row-name:hover {
 
 .park-view.is-char-open .park-map-button,
 .park-view.is-char-open .park-dock,
-.park-view.is-char-open .park-drawer-wrap,
+.park-view.is-char-open .park-sign,
+.park-view.is-char-open .park-sheet,
+.park-view.is-char-open .park-keys,
 .park-view.is-char-open .park-bench-prompt,
 .park-view.is-char-open .park-bench-hud,
-.park-view.is-char-open .park-joystick {
+.park-view.is-char-open .joystick {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.16s ease;
@@ -4417,6 +4409,25 @@ button.pet-row-name:hover {
   width: 100%;
   display: grid;
   place-items: center;
+}
+
+.park-char-waiting {
+  align-self: stretch;
+  justify-self: stretch;
+  display: grid;
+  place-items: center;
+  overflow: clip;
+  /* Its cord hangs from the top edge of the card. */
+  margin: -12px -12px 0;
+  animation: charOverlayIn 0.3s ease;
+}
+
+.park-char-waiting .loading-lantern {
+  --cord: 60vh;
+}
+
+.park-char-waiting[data-state='closing'] {
+  animation: charOverlayOut 0.26s ease forwards;
 }
 
 .park-char-fallback {
@@ -4646,325 +4657,531 @@ button.pet-row-name:hover {
   }
 }
 
-/* A card at the left, as tall as what is in it (desktop), and a bottom sheet (phone). */
-.park-drawer-wrap {
-  position: absolute;
-  left: 0;
-  top: var(--park-top);
-  bottom: 0;
-  z-index: 4;
-  width: min(412px, calc(100% - 44px));
-  padding: 8px 0 24px 28px;
-  will-change: transform;
-  transform: translate3d(-100%, 0, 0);
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-  pointer-events: none;
-}
-
-.park-drawer-wrap.open {
-  transform: translate3d(0, 0, 0);
-}
-
-.park-aside {
-  width: 100%;
-  max-height: 100%;
-  border: 1px solid rgba(180, 214, 224, 0.14);
-  border-radius: 24px;
-  background: rgba(8, 27, 37, 0.94);
-  color: var(--kape);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  box-shadow: none;
-  pointer-events: auto;
-  transition: box-shadow 0.24s ease;
-}
-
-.park-drawer-wrap.open .park-aside {
-  box-shadow: 0 16px 44px rgba(2, 10, 16, 0.46);
-}
-
-.park-aside :focus-visible,
 .park-drawer-toggle:focus-visible {
   outline-color: var(--kape);
 }
 
-.park-drawer-tab {
+/* The park's sign: a board on two ropes, and under it the nearest pets, each photo in a brass ring.
+   Sizes follow the height of the window, so it always fits above the bottom edge. */
+.park-sign {
+  --photo: clamp(52px, 9.6dvh, 74px);
+  --drop: calc(var(--photo) + clamp(12px, 3.4dvh, 26px));
   position: absolute;
-  top: 50%;
-  left: calc(100% - 3px);
-  transform: translateY(-50%);
-  width: 38px;
-  height: 88px;
-  padding: 0 13px 0 0;
-  border: 0;
-  background: transparent;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  cursor: pointer;
-  pointer-events: auto;
-  z-index: 2;
-}
-
-.park-drawer-tab:focus-visible {
-  outline: none;
-}
-
-.park-drawer-tab-pill {
-  position: relative;
-  width: 25px;
-  height: 88px;
-  padding-right: 1px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: rgba(255, 253, 249, 0.88);
-  transition: color 160ms ease;
-}
-
-.park-drawer-arch {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-  overflow: visible;
-  opacity: 0.94;
-  pointer-events: none;
-  transition: opacity 180ms ease;
-}
-
-.park-drawer-arch .arch-fill {
-  fill: #081b29;
-  transition: fill 180ms ease;
-}
-
-.park-drawer-arch .arch-stroke {
-  fill: none;
-  stroke: #303f4a;
-  stroke-width: 1;
-  stroke-linecap: butt;
-  transition: stroke 160ms ease;
-}
-
-.park-drawer-tab-pill .icon {
-  position: relative;
-  z-index: 1;
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.park-drawer-tab:hover .park-drawer-tab-pill {
-  color: #ffe399;
-}
-
-.park-drawer-tab:hover .park-drawer-arch .arch-stroke {
-  stroke: #7c7246;
-}
-
-.park-drawer-tab:focus-visible .park-drawer-arch .arch-stroke {
-  stroke: var(--gold);
-  stroke-width: 2;
-}
-
-/* The tab only opens the card; the card has its own close button. */
-.park-drawer-wrap.open .park-drawer-tab {
-  visibility: hidden;
-}
-
-.park-drawer-close {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 22px;
-  display: grid;
-  place-items: center;
-  background: transparent;
-  color: #b9cad0;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.park-drawer-close:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fffdf9;
-}
-
-.park-sheet-handle {
-  display: none;
-  flex: none;
-  width: 100%;
-  min-height: 36px;
-  padding: 12px 0 4px;
-  border: 0;
-  background: transparent;
-  place-items: center;
-}
-
-.park-sheet-bar {
-  width: 40px;
-  height: 4px;
-  border-radius: 999px;
-  background: rgba(180, 214, 224, 0.28);
-  transition: background 0.15s ease, width 0.15s ease;
-}
-
-.park-sheet-handle:hover .park-sheet-bar {
-  width: 48px;
-  background: rgba(244, 201, 93, 0.55);
-}
-
-.park-drawer-head {
-  position: relative;
-  flex: none;
-  padding: 20px 22px 4px;
+  left: max(24px, env(safe-area-inset-left, 0px));
+  top: calc(var(--park-top) + clamp(12px, 3.4dvh, 26px));
+  z-index: 4;
+  width: 232px;
   display: flex;
   flex-direction: column;
-  gap: 0;
+  align-items: center;
+  pointer-events: none;
+  transition: opacity 0.24s ease, visibility 0s;
 }
 
-.park-drawer-head h1 {
+.park-sign > * {
+  pointer-events: auto;
+}
+
+.park-sign.away {
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0s, 0.24s;
+}
+
+.park-sign-board,
+.park-sign-all,
+.park-sheet {
+  background: linear-gradient(180deg, rgba(255, 214, 140, 0.1), rgba(8, 14, 18, 0.16) 24px, rgba(8, 14, 18, 0.34)),
+    #3a2114 url('./assets/wood.webp') 50% 0 / 900px 240px;
+}
+
+.park-sign-board {
+  position: relative;
+  width: 100%;
   margin: 0;
+  padding: 5px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px #1c0f08, inset 0 1px 0 rgba(255, 220, 160, 0.2), 0 8px 22px rgba(2, 10, 16, 0.46);
+  color: #ffe9bd;
   font-family: var(--serif);
-  font-size: clamp(22px, 2vw, 25px);
-  line-height: 1.15;
+  font-size: 17.5px;
+  line-height: 1.2;
   font-weight: 600;
-  color: var(--kape);
+  text-align: center;
+}
+
+.park-sign-board h1 {
+  margin: 0;
+  font: inherit;
   text-wrap: balance;
 }
 
-/* Beside the close button. */
-.park-drawer-close + h1 {
-  padding-right: 42px;
+.park-sign-trees {
+  margin: 2px 0 0;
+  color: #d9bf8e;
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.3;
+  font-weight: 500;
 }
 
-.park-drawer-head p {
-  margin: 6px 0 0;
-  font-size: 13.5px;
-  line-height: 1.45;
-  color: var(--muted);
+.park-sign-board > div {
+  min-height: 46px;
+  padding: 7px 10px;
+  border: 1.5px solid #b98d3e;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  text-wrap: balance;
 }
 
-.park-drawer-head .park-title-hint {
-  font-weight: 600;
-  color: var(--link);
+/* The ropes it hangs from, up into the dusk. */
+.park-sign-board::before,
+.park-sign-board::after {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 24%;
+  width: 3px;
+  height: 46px;
+  background: linear-gradient(180deg, rgba(201, 188, 151, 0), #a89a76);
 }
 
-.park-drawer-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 14px 22px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+.park-sign-board::after {
+  left: auto;
+  right: 24%;
 }
 
-.park-drawer-section {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.park-drawer-section .eyebrow {
+.park-sign-pets {
+  position: relative;
+  width: var(--photo);
+  height: calc(var(--n) * var(--drop) + var(--drop) - var(--photo));
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.park-select-prompt {
-  padding: 16px 18px;
-  border-radius: 18px;
-  background: var(--pearl);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
+/* The rope the photos hang on. */
+.park-sign-pets::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 calc(50% - 1.5px);
+  width: 3px;
+  background: linear-gradient(90deg, #6f6449, #c9bc97 55%, #857854);
 }
 
-.park-select-prompt.inline {
-  padding: 13px 16px;
-  flex-direction: row;
-  align-items: center;
-  gap: 10px;
+.park-sign-pets li {
+  position: absolute;
+  left: 0;
+  top: calc(var(--drop) - var(--photo));
+  transform: translateY(calc(var(--i) * var(--drop)));
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: sign-pet-in 0.32s ease;
 }
 
-.park-select-prompt p {
-  margin: 0;
-  font-size: 14.5px;
-  line-height: 1.45;
-  color: var(--kape);
+@keyframes sign-pet-in {
+  from {
+    opacity: 0;
+  }
 }
 
-.park-pet-rows {
-  margin: 0;
-  gap: 8px;
-}
-
-.park-pet-rows .pet-row {
-  padding: 10px 12px;
-  border-radius: 18px;
-  background: var(--paper);
-  box-shadow: var(--shadow-xs);
-  transition: background 0.16s ease, box-shadow 0.16s ease;
-}
-
-.park-pet-rows .pet-row:hover {
-  background: #133243;
-  box-shadow: var(--shadow-sm);
-}
-
-.park-pet-rows .pet-row:hover .btn-outline {
-  background: var(--pearl-hover);
-  box-shadow: none;
-}
-
-.park-drawer-body {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.park-drawer-body::-webkit-scrollbar {
-  display: none;
-}
-
-.park-drawer-foot {
-  flex: none;
-  padding: 0 22px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.park-list-btn {
-  width: 100%;
-  min-height: 44px;
-  padding: 0 16px;
+.park-sign-pet {
+  position: relative;
+  display: block;
+  padding: 0;
   border: 0;
+  border-radius: 50%;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.park-sign-photo {
+  display: block;
+  width: var(--photo, 74px);
+  height: var(--photo, 74px);
+  box-sizing: border-box;
+  padding: 5px;
+  border-radius: 50%;
+  background: conic-gradient(from 210deg, #7d6124, #f3d68c, #a07427, #6d4c18, #d9b15c, #7d6124);
+  box-shadow: 0 4px 12px rgba(2, 10, 16, 0.45), 0 0 18px rgba(255, 205, 110, 0.22);
+  transition: box-shadow 0.22s ease;
+}
+
+.park-sign-photo .portrait {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.park-sign-pet:hover .park-sign-photo,
+.park-sign-pet:focus-visible .park-sign-photo {
+  box-shadow: 0 4px 12px rgba(2, 10, 16, 0.45), 0 0 34px rgba(255, 205, 110, 0.62);
+}
+
+/* Reaches under the photo, so the pointer can cross to the name without losing it. */
+.park-sign-name {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: calc(100% - 8px);
+  padding-left: 20px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition: opacity 0.2s ease 0.08s;
+}
+
+.park-sign-pets li:hover,
+.park-sign-pets li:focus-within {
+  z-index: 1;
+}
+
+.park-sign-pet:hover .park-sign-name,
+.park-sign-pet:focus-visible .park-sign-name {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 0.18s ease;
+}
+
+/* As wide as the name. Only a very long one, in a small window, goes on more than one line. */
+.park-sign-plate {
+  width: max-content;
+  max-width: clamp(316px, 32vw, 520px);
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 8px 18px;
   border-radius: 14px;
-  background: var(--paper);
-  box-shadow: var(--shadow-xs);
-  color: var(--kape);
+  background: rgba(6, 21, 30, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.park-sign-plate strong {
+  min-width: 0;
+  color: #fffaf0;
+  font-size: clamp(14px, 1.05vw, 15.5px);
+  line-height: 1.25;
+  font-weight: 700;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.park-sign-go {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #ffd984;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Without a pointer to hover with, the names stay: narrower, with only the arrow of "Walk there", so
+   they leave the visitor's character in view. */
+@media (hover: none) {
+  .park-sign-name {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .park-sign-plate {
+    max-width: 232px;
+  }
+
+  .park-sign-go {
+    gap: 0;
+    font-size: 0;
+  }
+}
+
+.park-sign-all {
+  height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px #1c0f08, inset 0 1px 0 rgba(255, 220, 160, 0.2), 0 6px 18px rgba(2, 10, 16, 0.42);
+  color: #ffd984;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  font-size: 14.5px;
+  gap: 9px;
+  font-size: 14px;
   font-weight: 600;
-  transition: background 0.15s ease, box-shadow 0.15s ease;
+  transition: color 0.16s ease, filter 0.16s ease;
 }
 
-.park-list-btn:hover {
-  background: #133243;
-  box-shadow: var(--shadow-sm);
+.park-sign-all:hover {
+  color: #fff0c4;
+  filter: brightness(1.14);
 }
 
-.park-controls {
+.park-sign-pet:focus-visible,
+.park-sign-all:focus-visible,
+.park-sheet :focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+}
+
+.park-sign-empty {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 14px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: rgba(6, 21, 30, 0.88);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  color: #f6ead0;
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.park-sign-empty p {
+  margin: 0;
+  text-wrap: balance;
+}
+
+.park-sign-more {
+  width: 100%;
+  margin-top: 14px;
+}
+
+.park-sign-more:empty {
+  display: none;
+}
+
+.park-sign-more .grove-switch {
+  margin: 0;
+  justify-content: center;
+  gap: 6px;
+}
+
+.park-sign-more .grove-switch button {
+  padding: 0 11px;
+  background: rgba(6, 21, 30, 0.88);
+  color: #f6ead0;
+  font-size: 13px;
+}
+
+.park-sign-more .grove-switch button:hover {
+  color: #ffd984;
+}
+
+.park-sign-more .grove-switch button[aria-pressed='true'] {
+  background: var(--gold);
+  color: var(--ink-on-gold);
+}
+
+.park-sign-more .park-closed {
+  margin: 0;
+  background: rgba(6, 21, 30, 0.88);
+  color: #f6ead0;
+  font-size: 13px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.park-sign-more .park-closed + .grove-switch {
+  margin-top: 12px;
+}
+
+/* A short window with a note under the sign: two photos, so the note fits. */
+@media (max-height: 700px) {
+  .park-sign:has(.park-closed) .park-sign-pets {
+    --n: 2 !important;
+  }
+
+  .park-sign:has(.park-closed) .park-sign-pets li[data-place='3'] {
+    display: none;
+  }
+}
+
+/* How to move, until the visitor has. */
+.park-keys {
+  position: absolute;
+  left: 50%;
+  bottom: calc(clamp(16px, 2.2vw, 28px) + env(safe-area-inset-bottom, 0px));
+  z-index: 2;
+  margin: 0;
+  padding: 10px 20px;
+  border-radius: 22px;
+  background: rgba(6, 21, 30, 0.84);
+  color: #f6ead0;
+  display: flex;
+  gap: clamp(12px, 1.5vw, 22px);
+  font-size: 13px;
+  line-height: 23px;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity 0.4s ease, visibility 0s;
+}
+
+.park-keys.away {
+  opacity: 0;
+  visibility: hidden;
+  transition-delay: 0s, 0.4s;
+}
+
+.park-keys > span {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+}
+
+.park-keys kbd {
+  min-width: 46px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: rgba(255, 214, 132, 0.14);
+  color: #ffd984;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* On a phone the sign is a sheet, of the same wood and gold as the ledge under a lantern. */
+.park-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  box-sizing: border-box;
+  max-width: 520px;
+  max-height: calc(100% - var(--header-h) - 16px);
+  margin-inline: auto;
+  padding: 7px 7px 0;
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 0 0 1px #1c0f08, inset 0 1px 0 rgba(255, 220, 160, 0.2), 0 -10px 34px rgba(2, 10, 16, 0.45);
+  display: flex;
+  visibility: hidden;
+  transform: translate3d(0, 104%, 0);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s 0.28s;
+}
+
+.park-sheet.open {
+  visibility: visible;
+  transform: translate3d(0, 0, 0);
+  transition-delay: 0s;
+}
+
+.park-sheet-face > * {
+  flex: none;
+}
+
+.park-sheet-face {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 14px calc(18px + env(safe-area-inset-bottom, 0px));
+  border: 2px solid #b98d3e;
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #f6ead0;
+  text-align: center;
+  scrollbar-width: none;
+}
+
+.park-sheet-close {
+  flex: none;
+  width: 88px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #ffd984;
+  display: grid;
+  place-items: center;
+}
+
+.park-sheet-close .icon {
+  stroke-width: 2.6;
+}
+
+.park-sheet h1 {
+  margin: 0;
+  color: #ffe9bd;
+  font-family: var(--serif);
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 600;
+}
+
+.park-sheet-hint {
+  margin: 6px 0 0;
+  color: #cdbb9d;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.park-sheet-pets {
+  width: 100%;
+  margin: 18px 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.park-sheet-pets li {
+  flex: 0 1 132px;
+  min-width: 0;
+}
+
+.park-sheet-pets button {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: #cdbb9d;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.park-sheet-pets strong {
+  margin-top: 6px;
+  color: #fffaf0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+/* A sideways phone. */
+@media (max-height: 430px) {
+  .park-sheet {
+    --photo: 56px;
+  }
+
+  .park-sheet-hint {
+    display: none;
+  }
+
+  .park-sheet-pets {
+    margin: 10px 0 12px;
+  }
 }
 
 .park-empty {
@@ -4979,22 +5196,6 @@ button.pet-row-name:hover {
   margin: 0;
   font-size: 15.5px;
   line-height: 1.55;
-}
-
-.park-aside .action-notice {
-  margin: 0;
-  padding: 9px 14px;
-  border-radius: 12px;
-  background: var(--pearl);
-  color: var(--kape);
-  font-size: 13.5px;
-  font-weight: 500;
-  line-height: 1.4;
-  text-align: center;
-}
-
-.park-aside .action-notice:empty {
-  display: none;
 }
 
 /* ---------- Park Full-Screen Immersive Lantern View ---------- */
@@ -5131,9 +5332,10 @@ button.pet-row-name:hover {
     max(20px, env(safe-area-inset-right, 0px))
     32px
     max(20px, env(safe-area-inset-left, 0px));
-  background: linear-gradient(180deg, rgba(6, 20, 30, 0.86) 0%, rgba(6, 20, 30, 0.48) 64%, rgba(6, 20, 30, 0) 100%);
+  background: linear-gradient(180deg, rgba(6, 20, 30, 0.94) 0%, rgba(6, 20, 30, 0.8) 62%, rgba(6, 20, 30, 0) 100%);
   display: grid;
-  grid-template-columns: minmax(110px, 1fr) minmax(0, min(620px, 60vw)) minmax(110px, 1fr);
+  /* The sides are as wide as the five buttons, so these stay in one row and the words in the middle. */
+  grid-template-columns: minmax(300px, 1fr) minmax(0, 620px) minmax(300px, 1fr);
   align-items: start;
   gap: 10px 16px;
   pointer-events: none;
@@ -5149,7 +5351,6 @@ button.pet-row-name:hover {
 
 .full-shrine-top-right {
   justify-content: flex-end;
-  flex-wrap: wrap;
 }
 
 .full-shrine-back,
@@ -5232,9 +5433,9 @@ button.pet-row-name:hover {
   align-items: center;
   justify-content: center;
   gap: 6px 10px;
-  font-size: 13px;
-  font-weight: 400;
-  color: rgba(251, 248, 242, 0.72);
+  font-size: 14px;
+  font-weight: 500;
+  color: #d5e0e2;
 }
 
 .full-shrine-today-pill {
@@ -5257,26 +5458,256 @@ button.pet-row-name:hover {
   font-size: clamp(13.5px, 1.35vw, 15px);
   font-style: italic;
   line-height: 1.4;
-  color: rgba(251, 248, 242, 0.8);
+  color: #e6e8e3;
   overflow-wrap: anywhere;
   text-wrap: balance;
+  /* The slanted last letter stays inside. */
+  padding-inline: 4px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
+.full-shrine-quote::before {
+  content: '“';
+}
+
+.full-shrine-quote::after {
+  content: '”';
+}
+
+.full-shrine-facts {
+  display: none;
+}
+
+/* On a wide screen the lantern hangs right of the middle (ASIDE in lantern-flight.ts) and the
+   words have the open park on its left, as on the Home page. The header starts at the top of the
+   view, so half the view's height is its middle. */
+@media (min-width: 1180px) and (min-aspect-ratio: 8 / 5) and (min-height: 541px) {
+  .full-shrine-top {
+    background: linear-gradient(180deg, rgba(6, 20, 30, 0.6) 0%, rgba(6, 20, 30, 0) 100%);
+  }
+
+  .full-shrine-top-right {
+    grid-column: 3;
+  }
+
+  .full-shrine-photo-stage {
+    padding-left: calc(24px + 35.2vw);
+  }
+
+  .full-shrine-top .full-shrine-header-center {
+    position: absolute;
+    top: 48vh;
+    left: 7.5vw;
+    /* Up to the lantern, whose size follows the height of the view. */
+    width: min(39.5vw, 740px, calc(67.6vw - 7.5vw - 29vh - 56px));
+    /* The details below choose their columns by this width, counted in their own letters. */
+    container-type: inline-size;
+    font-size: clamp(14px, 0.94vw, 17px);
+    transform: translateY(-50%);
+    align-items: flex-start;
+    gap: clamp(12px, 2.7vh, 26px);
+    text-align: left;
+  }
+
+  /* A soft shade, so the trees and fireflies behind stay quiet. */
+  .full-shrine-header-center::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -90px -110px;
+    background: radial-gradient(closest-side, rgba(6, 22, 32, 0.6), rgba(6, 22, 32, 0));
+  }
+
+  /* They come back once the lantern has left their place. */
+  .full-shrine-header-center > *,
+  .full-shrine-header-center::before {
+    transition: opacity 320ms ease 380ms;
+  }
+
+  /* Zoomed in, the lantern comes to the middle; the messages open in the words' place; and after a
+     step, the next pet's words are not here yet. */
+  .full-shrine-header-center.is-away > *,
+  .full-shrine-header-center.is-away::before {
+    opacity: 0;
+    transition: opacity 180ms ease;
+  }
+
+  .full-shrine-header-center .full-shrine-name {
+    font-size: min(4.6vw, 10.2vh, 92px);
+    line-height: 1;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    /* Room for the tails of letters that the clamp would cut off. */
+    padding: 0.04em 0 0.2em;
+    margin-bottom: -0.2em;
+  }
+
+  .full-shrine-header-center .full-shrine-name.is-long {
+    font-size: min(3.2vw, 7.2vh, 64px);
+    line-height: 1.06;
+  }
+
+  .full-shrine-header-center .full-shrine-meta:not(.has-today),
+  .full-shrine-header-center .full-shrine-line {
+    display: none;
+  }
+
+  .full-shrine-header-center .full-shrine-today-pill {
+    font-size: 13px;
+    padding: 4px 12px;
+  }
+
+  .full-shrine-header-center .full-shrine-quote {
+    margin: 0;
+    padding: 0;
+    max-width: none;
+    font-size: clamp(15.5px, min(1.1vw, 2.45vh), 21px);
+    font-style: normal;
+    line-height: 1.6;
+    text-wrap: pretty;
+    -webkit-line-clamp: 3;
+  }
+
+  .full-shrine-quote::before,
+  .full-shrine-quote::after {
+    content: none;
+  }
+
+  /* Equal columns as wide together as the story above, each with its sign and label over its
+     answer, centred. The answers share one line even when a label takes two. */
+  .full-shrine-facts {
+    width: min(100%, var(--facts) * 34%);
+    margin: 2px 0 0;
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    column-gap: 8px;
+    text-align: center;
+  }
+
+  .full-shrine-facts > div {
+    grid-row: span 2;
+    display: grid;
+    grid-template-rows: subgrid;
+    align-content: start;
+    min-width: 0;
+    text-wrap: balance;
+  }
+
+  @container (min-width: 40em) {
+    .full-shrine-facts {
+      grid-auto-flow: column;
+    }
+  }
+
+  /* No room for all four in one row: two by two. */
+  @container (max-width: 39.99em) {
+    .full-shrine-facts {
+      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+      grid-template-rows: none;
+      max-width: 360px;
+    }
+
+    .full-shrine-facts > div:nth-child(n + 3) {
+      margin-top: 12px;
+    }
+  }
+
+  .full-shrine-fact-label {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .full-shrine-fact-label > span {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    /* Part of what opens, so the icon alone stands exactly in the middle. */
+    text-indent: 7px;
+  }
+
+  /* With a mouse, a label opens from left to right while its column is pointed at, and the icon
+     moves over to make room. The column itself never moves, so it can't flicker under the mouse.
+     A touch screen has no pointing: there the labels are always open. */
+  @media (hover: hover) and (pointer: fine) {
+    .full-shrine-header-center:not(.is-away) .full-shrine-facts > div {
+      pointer-events: auto;
+    }
+
+    .full-shrine-fact-label {
+      grid-template-columns: 0fr;
+      opacity: 0;
+      transition: grid-template-columns 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+    }
+
+    .full-shrine-facts > div:hover .full-shrine-fact-label {
+      grid-template-columns: 1fr;
+      opacity: 1;
+    }
+  }
+
+  .full-shrine-facts .icon {
+    flex: none;
+    width: 1.5em;
+    height: 1.5em;
+    stroke-width: 1.7;
+    color: #f4c95d;
+  }
+
+  .full-shrine-facts dt {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: clamp(12.5px, 0.83vw, 15.5px);
+    font-weight: 500;
+    line-height: 1.45;
+    color: #a9c1ca;
+  }
+
+  .full-shrine-facts dd {
+    margin: 4px 0 0;
+    font-size: clamp(14px, 0.94vw, 17px);
+    letter-spacing: -0.005em;
+    font-weight: 600;
+    line-height: 1.45;
+    color: #fffdf9;
+  }
+}
+
+/* A note just above the buttons, where the hand is; it fades by itself. */
 .full-shrine-status {
-  margin: 2px 0 0;
-  font-size: 12px;
-  font-weight: 400;
-  color: rgba(244, 201, 93, 0.78);
-  transition: color 180ms ease;
+  max-width: min(560px, calc(100vw - 32px));
+  margin: 0 0 34px;
+  padding: 8px 16px;
+  border-radius: 18px;
+  background: rgba(6, 21, 30, 0.88);
+  box-shadow: 0 8px 24px rgba(2, 10, 16, 0.36);
+  color: #d5e0e2;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 240ms ease, transform 240ms ease, translate 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.full-shrine-status.shown {
+  opacity: 1;
+  transform: none;
 }
 
 .full-shrine-status.live {
   color: #ffe399;
-  font-weight: 500;
 }
 
 .full-shrine-nav {
@@ -5324,12 +5755,11 @@ button.pet-row-name:hover {
   pointer-events: none;
 }
 
+/* The ledge for offerings: the wood and gold of the lantern's nameplate. In the middle the
+   wood rises around a gold arrow that puts it away; closed, only that arrow is left, turned over. */
 .full-shrine-drawer {
   position: relative;
   max-width: calc(100vw - 24px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   pointer-events: auto;
   will-change: transform;
   transform: translate3d(0, 0, 0);
@@ -5337,186 +5767,145 @@ button.pet-row-name:hover {
 }
 
 .full-shrine-bottom.closed .full-shrine-drawer {
-  transform: translate3d(0, 100%, 0);
+  transform: translate3d(0, calc(100% + 22px), 0);
 }
 
 .full-shrine-drawer-tab {
   position: absolute;
-  bottom: 100%;
+  top: -21px;
   left: 50%;
   transform: translateX(-50%);
-  width: 88px;
-  height: 34px;
-  padding: 12px 0 0;
-  border: 0;
-  background: transparent;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  cursor: pointer;
-  pointer-events: auto;
   z-index: 2;
+  width: 76px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.full-shrine-drawer-tab:focus-visible {
-  outline: none;
+.full-shrine-bottom.closed .full-shrine-drawer-tab {
+  transform: translate(-50%, calc(-49px - env(safe-area-inset-bottom, 0px)));
 }
 
-.full-shrine-drawer-tab-pill {
-  position: relative;
-  width: 88px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding-top: 2px;
-  color: rgba(255, 253, 249, 0.88);
-  transition: color 160ms ease;
+.full-shrine-drawer-tab .icon {
+  color: #ffd984;
+  stroke-width: 2.6;
+  filter: drop-shadow(0 0 3px rgba(2, 10, 16, 0.7));
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms ease;
 }
 
-.full-shrine-drawer-tab-pill .icon {
-  position: relative;
-  z-index: 1;
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.full-shrine-bottom.closed .full-shrine-drawer-tab-pill .icon {
+.full-shrine-bottom.closed .full-shrine-drawer-tab .icon {
   transform: rotate(180deg);
 }
 
-.full-shrine-drawer-tab:hover .full-shrine-drawer-tab-pill {
-  color: #ffe399;
+.full-shrine-drawer-tab:hover .icon {
+  color: #fff0c4;
 }
 
-.full-shrine-drawer-tab:hover + .full-shrine-drawer-tray .full-shrine-drawer-arch .arch-stroke {
-  stroke: #7c7246;
-}
-
-.full-shrine-drawer-tab:focus-visible + .full-shrine-drawer-tray .full-shrine-drawer-arch .arch-stroke {
-  stroke: var(--gold);
-  stroke-width: 2;
+.full-shrine-drawer-tab:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
 }
 
 .full-shrine-drawer-tray {
-  position: relative;
-  padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
-  border-radius: 20px 20px 0 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  padding: 7px 7px 0;
+  border-radius: 14px 14px 0 0;
+  background: linear-gradient(180deg, rgba(255, 214, 140, 0.1), rgba(8, 14, 18, 0.16) 24px, rgba(8, 14, 18, 0.38)),
+    #3a2114 url('./assets/wood.webp') 50% 0 / 900px 240px;
+  box-shadow: 0 0 0 1px #1c0f08, inset 0 1px 0 rgba(255, 220, 160, 0.2), 0 -10px 34px rgba(2, 10, 16, 0.45);
+  transition: visibility 0s;
 }
 
-.full-shrine-drawer-shell {
+/* Where the wood rises: the same plank, its grain and its light going on from the ledge below, and
+   over the straight piece of the gold line there. */
+.full-shrine-rise {
   position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  opacity: 0.94;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.full-shrine-drawer-plate {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: #081b29;
-  border: 1px solid #303f4a;
-  border-bottom: 0;
-  box-shadow: 0 -10px 34px rgba(4, 15, 22, 0.48);
-}
-
-.full-shrine-drawer-arch {
-  position: absolute;
-  bottom: calc(100% - 3px);
+  top: -20px;
   left: 50%;
-  transform: translateX(-50%);
-  width: 88px;
-  height: 25px;
-  display: block;
-  overflow: visible;
+  width: 132px;
+  height: 31px;
+  margin-left: -66px;
+  background: linear-gradient(180deg, rgba(255, 214, 140, 0.1) 20px, rgba(8, 14, 18, 0.16) 44px),
+    #3a2114 url('./assets/wood.webp') 50% 20px / 900px 240px;
+  clip-path: path('M0 19C24 19 28 0 48 0H84C104 0 108 19 132 19V31H0Z');
+  /* So no seam shows at its two ends. */
+  mask-image: linear-gradient(90deg, transparent, #000 5px, #000 calc(100% - 5px), transparent);
   pointer-events: none;
 }
 
-.full-shrine-drawer-arch .arch-fill {
-  fill: #081b29;
-}
-
-.full-shrine-drawer-arch .arch-stroke {
+.full-shrine-rise path {
   fill: none;
-  stroke: #303f4a;
-  stroke-width: 1;
-  stroke-linecap: butt;
-  transition: stroke 160ms ease;
 }
 
+.full-shrine-rise .shine {
+  stroke: rgba(255, 220, 160, 0.2);
+  stroke-width: 4;
+}
+
+.full-shrine-rise .edge {
+  stroke: #1c0f08;
+  stroke-width: 2;
+}
+
+.full-shrine-rise .gold {
+  stroke: #b98d3e;
+  stroke-width: 2;
+}
+
+/* Out of sight once it has gone down, so its shadow does not stay on the park. */
+.full-shrine-bottom.closed .full-shrine-drawer-tray {
+  visibility: hidden;
+  transition-delay: 280ms;
+}
+
+/* The note comes down with the ledge and its arrow, as far above it as before. */
+.full-shrine-bottom.closed .full-shrine-status {
+  translate: 0 calc(var(--ledge, 12px) - 12px - env(safe-area-inset-bottom, 0px));
+}
+
+/* Each button is as wide as its words, with the same space between them all. */
 .full-shrine-dock {
-  position: relative;
-  z-index: 1;
-  max-width: calc(100vw - 48px);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  pointer-events: none;
+  padding: 11px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  border: 2px solid #b98d3e;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  display: grid;
+  grid-template-columns: repeat(6, auto);
 }
 
 .full-shrine-dock-item {
-  position: relative;
-  flex: none;
-  min-height: 38px;
-  padding: 0 15px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 253, 249, 0.2);
-  background: rgba(12, 38, 54, 0.72);
-  color: #fffdf9;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #f6ead0;
   font-family: var(--sans);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   text-decoration: none;
-  display: inline-flex;
-  flex-direction: row;
+  white-space: nowrap;
+  display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
   cursor: pointer;
-  white-space: nowrap;
-  pointer-events: auto;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
-}
-
-.full-shrine-dock-item:hover:not(:disabled) {
-  background: rgba(12, 42, 58, 0.82);
-  border-color: rgba(244, 201, 93, 0.52);
-  color: #ffe399;
+  transition: background 160ms ease, color 160ms ease;
 }
 
 .full-shrine-dock-item.gold {
-  border-color: rgba(244, 201, 93, 0.44);
-  color: #ffe399;
+  color: #ffd984;
 }
 
-.full-shrine-dock-item.gold:hover:not(:disabled) {
-  background: rgba(12, 42, 58, 0.86);
-  border-color: rgba(244, 201, 93, 0.72);
-  color: #ffeaad;
-}
-
+.full-shrine-dock-item:hover:not(:disabled),
 .full-shrine-dock-item.active {
-  background: rgba(12, 42, 58, 0.82);
-  border-color: rgba(244, 201, 93, 0.56);
-  color: #ffe399;
-}
-
-.full-shrine-dock-item.accent {
-  border-color: rgba(244, 201, 93, 0.44);
-  color: #ffe399;
-}
-
-.full-shrine-dock-item.accent:hover {
-  background: rgba(12, 42, 58, 0.86);
-  border-color: rgba(244, 201, 93, 0.72);
-  color: #ffeaad;
+  background: rgba(255, 214, 132, 0.16);
 }
 
 .full-shrine-dock-item:disabled {
@@ -5524,15 +5913,155 @@ button.pet-row-name:hover {
   cursor: default;
 }
 
-.full-shrine-count {
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: rgba(255, 253, 249, 0.65);
+.full-shrine-dock-item .icon {
+  flex: none;
+  stroke-width: 1.8;
 }
 
-.full-shrine-dock-item.gold .full-shrine-count {
-  color: rgba(255, 227, 153, 0.82);
+/* How many: a small brass coin. */
+.full-shrine-count {
+  flex: none;
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 38% 25%, #f6dc9a, #cf9f49 75%, #b98d3e);
+  box-shadow: 0 1px 3px rgba(2, 10, 16, 0.5), inset 0 1px 0 rgba(255, 244, 214, 0.55);
+  color: #2b1710;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  animation: count-in 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* A sideways phone: the open lantern comes closer, up to where the name was. */
+@media (max-height: 540px) {
+  .park-full-shrine .full-shrine-header-center {
+    transition: opacity 260ms ease;
+  }
+
+  .park-full-shrine.door-open .full-shrine-header-center {
+    opacity: 0;
+  }
+}
+
+/* What a click on the lantern does, while it is pointed at. */
+.lantern-stage-word {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  padding: 8px 15px;
+  border: 0;
+  border-radius: 18px;
+  background: rgba(6, 21, 30, 0.9);
+  color: #ffe39a;
+  font-family: var(--sans);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.lantern-stage-word.shown,
+.lantern-stage-word:focus-visible {
+  opacity: 1;
+}
+
+@keyframes count-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@media (max-width: 960px), (max-height: 720px) {
+  .full-shrine-dock {
+    padding-block: 8px calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .full-shrine-dock-item {
+    min-height: 40px;
+    font-size: 13.5px;
+  }
+}
+
+@media (max-width: 960px) {
+  .full-shrine-dock-item {
+    gap: 5px;
+    padding: 0 4px;
+    font-size: 12.5px;
+  }
+
+  .full-shrine-dock-item .icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .full-shrine-count {
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    font-size: 10.5px;
+    line-height: 17px;
+  }
+}
+
+/* A phone: the whole width, three by two. */
+@media (max-width: 680px) {
+  .full-shrine-drawer {
+    width: 100%;
+    max-width: none;
+  }
+
+  .full-shrine-dock {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 2px;
+    padding-inline: 2px;
+    padding-top: 12px;
+  }
+
+  .full-shrine-dock-item {
+    padding: 0;
+  }
+}
+
+@media (max-width: 430px) {
+  .full-shrine-dock-item {
+    gap: 4px;
+    font-size: 12px;
+  }
+
+  .full-shrine-dock-item .icon {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+/* A small phone: the icon and its coin stand above the label. */
+@media (max-width: 374px) {
+  .full-shrine-dock-item {
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 2px 4px;
+    min-height: 48px;
+  }
+
+  .full-shrine-dock-item .icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .full-shrine-dock-item > span:not(.full-shrine-count) {
+    order: 1;
+    width: 100%;
+    text-align: center;
+  }
 }
 
 .full-shrine-popover {
@@ -5643,7 +6172,18 @@ button.pet-row-name:hover {
   font-size: 13.5px;
 }
 
-@media (max-width: 760px) {
+/* The same wide screens as above. */
+@media (min-width: 1180px) and (min-aspect-ratio: 8 / 5) and (min-height: 541px) {
+  .full-shrine-popover {
+    position: absolute;
+    left: 7.5vw;
+    bottom: 52vh;
+    margin: 0;
+    transform: translateY(50%);
+  }
+}
+
+@media (max-width: 960px) {
   .full-shrine-top {
     grid-template-columns: auto 1fr;
     gap: 8px 10px;
@@ -5663,7 +6203,6 @@ button.pet-row-name:hover {
     grid-column: 2;
     grid-row: 1;
     gap: 5px;
-    flex-wrap: nowrap;
   }
 
   .full-shrine-header-center {
@@ -5709,50 +6248,20 @@ button.pet-row-name:hover {
   .full-shrine-nav.next {
     right: 8px;
   }
-
-  .full-shrine-dock {
-    gap: 6px;
-  }
-
-  .full-shrine-dock-item {
-    min-height: 32px;
-    padding: 0 11px;
-    font-size: 12px;
-    gap: 5px;
-  }
-
-  .full-shrine-count {
-    font-size: 11px;
-  }
 }
 
-@media (max-width: 600px) {
-  .full-shrine-drawer {
-    width: 100%;
-    max-width: 100%;
+@media (max-width: 350px) {
+  .full-shrine-top {
+    gap: 8px 6px;
   }
 
-  .full-shrine-drawer-tray {
-    width: 100%;
-    padding: 10px 10px calc(12px + env(safe-area-inset-bottom, 0px));
-    border-radius: 18px 18px 0 0;
+  .full-shrine-top-right {
+    gap: 3px;
   }
 
-  .full-shrine-drawer-plate {
-    border-left: 0;
-    border-right: 0;
-  }
-
-  .full-shrine-dock {
-    max-width: 100%;
-    gap: 6px;
-  }
-
-  .full-shrine-dock-item {
-    min-height: 32px;
-    padding: 0 11px;
-    font-size: 12px;
-    gap: 5px;
+  .full-shrine-back,
+  .full-shrine-pill-btn {
+    padding: 0 8px;
   }
 }
 
@@ -5773,32 +6282,12 @@ button.pet-row-name:hover {
   .full-shrine-quote {
     font-size: 13.5px;
   }
-
-  .full-shrine-drawer-tray {
-    padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px));
-  }
-
-  .full-shrine-dock {
-    gap: 6px;
-  }
-
-  .full-shrine-dock-item {
-    min-height: 34px;
-    padding: 0 13px;
-    font-size: 12.5px;
-  }
 }
 
 @media (max-height: 540px) {
   .full-shrine-quote,
-  .full-shrine-status {
+  .full-shrine-status:not(.live) {
     display: none;
-  }
-
-  .full-shrine-dock-item {
-    min-height: 32px;
-    padding: 0 11px;
-    font-size: 12px;
   }
 }
 
@@ -5890,33 +6379,9 @@ button.pet-row-name:hover {
   color: var(--kape);
 }
 
-/* The one screen for a page on its way (src/components/Loading.tsx), centred exactly like the
-   first one in index.html. The site header stays above it. */
-.loading-cover {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  display: grid;
-  place-items: center;
-  background: var(--cream);
-  transition: opacity 240ms ease;
-}
-
-.app:has(> .loading-cover) .site-header {
+/* The loading screen is in index.html, over the page; the site header stays above it. */
+body:has(> .loading-screen:not([hidden])) .site-header {
   z-index: 40;
-}
-
-.loading-cover[data-state='closing'] {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.loading-cover .loading {
-  min-height: 0;
-}
-
-.loading-cover.is-still .loading {
-  animation: none;
 }
 
 .loading-space {
@@ -6631,17 +7096,8 @@ button.pet-row-name:hover {
     min-height: 300px;
   }
 
-  .park-drawer-wrap {
-    z-index: 5;
-  }
-
-  .park-drawer-head p,
-  .park-controls {
-    display: none;
-  }
-
   .park-map-button .park-map {
-    width: clamp(72px, 18dvh, 96px);
+    width: clamp(84px, 21dvh, 112px);
   }
 
   .selected-canopy {
@@ -6916,72 +7372,12 @@ button.pet-row-name:hover {
   }
 
   .park-map-button .park-map {
-    width: 80px;
+    width: 96px;
   }
 
   .park-dock {
     right: max(12px, env(safe-area-inset-right, 0px));
     bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-  }
-
-  .park-drawer-wrap {
-    left: 0;
-    right: 0;
-    top: auto;
-    bottom: 0;
-    width: 100%;
-    max-width: 520px;
-    margin-inline: auto;
-    padding: 0;
-    height: auto;
-    max-height: min(76dvh, calc(100% - var(--header-h) - 96px));
-    z-index: 5;
-    transform: translateY(100%);
-  }
-
-  .park-drawer-wrap.open {
-    transform: translateY(0);
-  }
-
-  .park-aside {
-    height: auto;
-    max-height: min(76dvh, calc(100dvh - var(--header-h) - 96px));
-    border-radius: 24px 24px 0 0;
-  }
-
-  .park-drawer-wrap.open .park-aside {
-    box-shadow: 0 -10px 36px rgba(7, 25, 35, 0.32);
-  }
-
-  .park-drawer-tab,
-  .park-drawer-close {
-    display: none;
-  }
-
-  .park-sheet-handle {
-    display: grid;
-  }
-
-  .park-drawer-head {
-    padding: 4px 18px 14px;
-  }
-
-  .park-drawer-head h1 {
-    padding-right: 0;
-    font-size: 20px;
-  }
-
-  .park-drawer-body {
-    padding: 14px 18px 16px;
-    gap: 16px;
-  }
-
-  .park-drawer-foot {
-    padding: 12px 18px calc(14px + env(safe-area-inset-bottom, 0px));
-  }
-
-  .park-controls {
-    display: none;
   }
 }
 
@@ -7093,51 +7489,6 @@ button.pet-row-name:hover {
     width: 40px;
     height: 40px;
   }
-
-  .park-drawer-wrap {
-    left: 0;
-    right: auto;
-    top: var(--header-h);
-    bottom: 0;
-    width: min(340px, calc(100% - 96px));
-    max-width: none;
-    margin-inline: 0;
-    padding: 4px 0 12px 12px;
-    height: auto;
-    max-height: none;
-    transform: translateX(-100%);
-  }
-
-  .park-drawer-wrap.open {
-    transform: translateX(0);
-  }
-
-  .park-aside {
-    max-height: 100%;
-    border-radius: 20px;
-  }
-
-  .park-sheet-handle {
-    display: none;
-  }
-
-  .park-drawer-close {
-    display: grid;
-    top: 4px;
-    right: 6px;
-  }
-
-  .park-drawer-head {
-    padding: 14px 18px 4px;
-  }
-
-  .park-drawer-head h1 {
-    padding-right: 38px;
-  }
-
-  .park-drawer-head p {
-    display: none;
-  }
 }
 
 @media (max-width: 520px) {
@@ -7235,7 +7586,6 @@ button.pet-row-name:hover {
 /* ---------- Reduced motion ---------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .park-aside,
   .park-full-shrine {
     animation: none;
   }
@@ -8330,7 +8680,8 @@ button.pet-row-name:hover {
   .lang-list,
   .dialog,
   .dialog::backdrop,
-  .park-map-open,
+  .park-map-open::before,
+  .park-map-open *,
   .park-char-overlay {
     animation: none !important;
   }
@@ -11978,7 +12329,6 @@ button.pet-row-name:hover {
   }
 }
 
-
 /* ---------- Memorial Page: Keepsake Pedestal + Editorial Journal ---------- */
 
 .memorial-top-right {
@@ -12269,7 +12619,14 @@ button.pet-row-name:hover {
 }
 
 .pedestal-park-link {
-  margin-top: 10px;
+  max-width: 100%;
+  margin-top: 14px;
+  gap: 9px;
+}
+
+.pedestal-park-link span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pedestal-unlisted {
@@ -12611,7 +12968,6 @@ button.pet-row-name:hover {
   }
 }
 
-
 /* ---------- Account Page ("Your memorials") — Left Account Rail + Memorial Gallery ---------- */
 
 .account-layout {
@@ -12926,7 +13282,6 @@ button.pet-row-name:hover {
 .account-pet-foot {
   padding: 11px 20px;
   background: #0b222e;
-  border-top: 1px solid rgba(180, 214, 224, 0.09);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -12968,6 +13323,41 @@ button.pet-row-name:hover {
 .account-pet-link.accent:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.account-pet-tree {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  box-sizing: border-box;
+  margin: 3px 0 2px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: rgba(244, 201, 93, 0.13);
+  color: var(--gold);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.16s ease;
+}
+
+.account-pet-tree:hover {
+  background: rgba(244, 201, 93, 0.22);
+}
+
+.account-pet-tree span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-pet-tree .icon {
+  flex: none;
 }
 
 .account-add-item {

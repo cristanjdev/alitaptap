@@ -1,13 +1,18 @@
 import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { CHARACTERS, type CharacterId } from '../park/characters.ts';
 import { useT } from '../i18n.ts';
-import { useReducedMotion } from '../lib/hooks.ts';
+import { usePresence, useReducedMotion } from '../lib/hooks.ts';
 import type { Quality } from '../park/quality.ts';
 import type { TurntableSpinState } from './CharacterTurntable.tsx';
 import { Icon } from './Icon.tsx';
+import { Loading } from './Loading.tsx';
 
 /** Lazy-load Three.js multi-viewport gallery so the main bundle stays light until opened. */
-const CharacterGalleryCanvas = lazy(() => import('./CharacterTurntable.tsx'));
+const loadGallery = () => import('./CharacterTurntable.tsx');
+const CharacterGalleryCanvas = lazy(loadGallery);
+
+/** Called when the pointer reaches the button, so the characters are on their way before the click. */
+export const preloadPicker = () => void loadGallery().then((gallery) => gallery.preloadCharacters(), () => {});
 
 /** Crisp mini portrait badge for each playable 3D character. */
 export function CharacterBadge({ id, size = 28 }: { id: CharacterId; size?: number }) {
@@ -85,6 +90,18 @@ function makeInitialSpins(): Record<CharacterId, TurntableSpinState> {
   };
 }
 
+/** The site's loading state inside a card, until its character has arrived; the two fade across. */
+function CardLoading({ show, announce }: { show: boolean; announce: boolean }) {
+  const { present, state } = usePresence(show, 260);
+  if (!present) return null;
+  return (
+    // Five cards may be waiting; a screen reader hears about it once.
+    <div className="park-char-waiting" data-state={state} aria-hidden={!announce}>
+      <Loading size="small" />
+    </div>
+  );
+}
+
 export function CharacterPicker({
   value,
   quality,
@@ -101,6 +118,13 @@ export function CharacterPicker({
   const { t } = useT();
   const reducedMotion = useReducedMotion();
   const [fallback, setFallback] = useState(false);
+  const [ready, setReady] = useState<ReadonlySet<CharacterId>>(() => new Set());
+  // Usually they are here in less time than this, and a loading state would only blink.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 700);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [hoveredId, setHoveredId] = useState<CharacterId | null>(null);
   const slotRefs = useRef<(HTMLDivElement | null)[]>([]);
   const spinRef = useRef<Record<CharacterId, TurntableSpinState>>(makeInitialSpins());
@@ -186,6 +210,7 @@ export function CharacterPicker({
             hoveredId={hoveredId}
             quality={quality}
             reducedMotion={reducedMotion}
+            onReady={(id) => setReady((before) => new Set(before).add(id))}
             onFallback={() => setFallback(true)}
           />
         </Suspense>
@@ -236,6 +261,7 @@ export function CharacterPicker({
                   slotRefs.current[index] = el;
                 }}
               >
+                <CardLoading show={slow && !fallback && !ready.has(id)} announce={active} />
                 {fallback && (
                   <div className="park-char-fallback">
                     <CharacterBadge id={id} size={96} />

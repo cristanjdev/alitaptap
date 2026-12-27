@@ -20,10 +20,17 @@ export const CLOSEUP_LOOK_Y = -0.2;
 /** A lantern's string is tied to its bough this far above the lantern's middle, in metres. */
 export const STRING_TOP = 1;
 
+/** How the close-up makes room for what is laid over it, in CSS px. */
 export interface Insets {
+  /** The heights of the controls above and below. */
   top: number;
   bottom: number;
+  /** How far right of the middle the lantern hangs, to leave the left side to the words. */
+  aside: number;
 }
+
+/** That shift on a wide screen, as a part of its width. The words' width in styles.css counts on it. */
+export const ASIDE = 0.176;
 
 const DEG = Math.PI / 180;
 const lerp = (a: number, b: number, k: number): number => a + (b - a) * k;
@@ -39,7 +46,7 @@ function smoothstep(from: number, to: number, x: number): number {
 
 /**
  * The close-up camera's distance: the whole lantern, 3.3 tall with a little string and 2.34 wide,
- * fits between the controls above and below.
+ * fits between the controls above and below, and between its place and the nearer side.
  */
 export function closeupDistance(viewW: number, viewH: number, insets: Insets, distanceScale = 1): number {
   const pad = 18;
@@ -47,12 +54,72 @@ export function closeupDistance(viewW: number, viewH: number, insets: Insets, di
   const safeFrac = Math.min(1, safeH / viewH);
   const tanHalfFov = Math.tan(CLOSEUP_FOV * DEG * 0.5);
   const vertical = 3.4 / (2 * tanHalfFov * safeFrac);
-  const horizontal = 2.5 / (2 * tanHalfFov * Math.max(0.35, viewW / viewH) * 0.88);
+  const horizontal = 2.5 / (2 * tanHalfFov * Math.max(0.35, (viewW - 2 * insets.aside) / viewH) * 0.88);
   return Math.max(5.6, vertical, horizontal) * distanceScale;
 }
 
 /** How far down (CSS px) the picture's centre moves so the lantern sits midway between the controls. */
 export const closeupOffsetY = (insets: Insets): number => (insets.bottom - insets.top) * 0.5;
+
+/** How far the lantern reaches to each side with its door open, as it looks from the front. */
+const DOOR_LEFT = 2.36;
+const DOOR_RIGHT = 1.3;
+/** The opening is never narrower than this (CSS px) where the width allows it, so its inside can be seen. */
+const OPENING = 1.33;
+const OPENING_PX = 132;
+/** Where the words beside the lantern end, as a part of the width. */
+const WORDS_END = 0.466;
+
+/**
+ * Room for the open door, which swings out to the left: how much further back the camera goes
+ * and how far right (CSS px) the lantern moves. Nothing changes where it has the room already.
+ * On a sideways phone the camera comes closer instead (`back` under 1), to show what is inside.
+ * Between its place beside the words and the middle, it is as far between the two: it slides over.
+ */
+export function doorRoom(viewW: number, viewH: number, insets: Insets, distance: number): { back: number; right: number } {
+  // Half a pixel less, as the shift is in whole ones.
+  const share = clamp01(insets.aside / (viewW * ASIDE - 0.5));
+  const middle = roomFrom(12, viewW, viewH, 0, distance);
+  if (share === 0) return middle;
+  const beside = roomFrom(viewW * WORDS_END, viewW, viewH, Math.max(insets.aside, viewW * ASIDE - 0.5), distance);
+  return { back: lerp(middle.back, beside.back, share), right: lerp(middle.right, beside.right, share) };
+}
+
+function roomFrom(from: number, viewW: number, viewH: number, aside: number, distance: number): { back: number; right: number } {
+  const to = viewW - 12;
+  const unit = viewH / (2 * Math.tan(CLOSEUP_FOV * DEG * 0.5) * distance);
+  const back = Math.max(Math.min(1, (OPENING * unit) / OPENING_PX), ((DOOR_LEFT + DOOR_RIGHT) * unit) / (to - from));
+  const middle = viewW / 2 + aside;
+  const place = Math.max(from + (DOOR_LEFT * unit) / back, Math.min(to - (DOOR_RIGHT * unit) / back, middle));
+  return { back, right: place - middle };
+}
+
+/** Something on its way to a place: it sets off softly, slows as it comes near, and never goes past. */
+export interface Glide {
+  at: number;
+  speed: number;
+}
+
+/** One step of `dt` towards `to`. It is most of the way there after `seconds`. */
+export function glide(it: Glide, to: number, seconds: number, dt: number): number {
+  const pull = 4 / seconds;
+  const left = it.at - to;
+  const push = (it.speed + pull * left) * dt;
+  const fade = Math.exp(-pull * dt);
+  it.speed = (it.speed - pull * push) * fade;
+  it.at = to + (left + push) * fade;
+  return it.at;
+}
+
+/** Seconds to come close or go back, for the zoom and for the lantern's place alike. */
+export const NEARING = 0.5;
+
+/** One step from one framing towards another, `k` from 0 to 1. */
+export const easeInsets = (from: Insets, to: Insets, k: number): Insets => ({
+  top: lerp(from.top, to.top, k),
+  bottom: lerp(from.bottom, to.bottom, k),
+  aside: lerp(from.aside, to.aside, k),
+});
 
 export interface CameraPose {
   position: Vec3;
@@ -105,10 +172,10 @@ export function plainLens(fov: number, canvas: Rect): Lens {
  * The close-up's lens as seen through the park's canvas, which is smaller than the close-up's
  * (the park starts below the site header).
  */
-export function closeupLens(view: Rect, canvas: Rect, offsetY: number): Lens {
+export function closeupLens(view: Rect, canvas: Rect, insets: Insets): Lens {
   const focal = view.height / (2 * Math.tan(CLOSEUP_FOV * DEG * 0.5));
-  const centreX = view.left + view.width / 2 - canvas.left;
-  const centreY = view.top + view.height / 2 - offsetY - canvas.top;
+  const centreX = view.left + view.width / 2 + insets.aside - canvas.left;
+  const centreY = view.top + view.height / 2 - closeupOffsetY(insets) - canvas.top;
   return [
     (2 * focal) / canvas.width,
     (2 * focal) / canvas.height,
@@ -206,7 +273,7 @@ export interface LanternFlight {
   progress: number;
   /** Be at the lantern on the next frame: set while the close-up still hides the park. */
   jump: boolean;
-  /** Where the close-up is on the page, and its controls' heights. */
+  /** Where the close-up is on the page, and the room it makes for its controls and words. */
   view: Rect | null;
   insets: Insets;
   /** Called on every frame the camera is at the lantern, while flying to it. */
@@ -219,6 +286,6 @@ export const createFlight = (): LanternFlight => ({
   progress: 0,
   jump: false,
   view: null,
-  insets: { top: 120, bottom: 144 },
+  insets: { top: 120, bottom: 144, aside: 0 },
   onArrive: null,
 });

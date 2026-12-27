@@ -9,7 +9,7 @@ import { createBrowserRouter, Link, useRouteError, type RouteObject } from 'reac
 import { RouterProvider } from 'react-router/dom';
 import { withLang } from '../shared/paths.ts';
 import { Layout } from './components/Layout.tsx';
-import { LoadingPage } from './components/Loading.tsx';
+import { LoadingPage, LoadingScreen } from './components/Loading.tsx';
 import { PageScrollbar } from './components/PageScrollbar.tsx';
 import { useT } from './i18n.ts';
 import HomePage from './pages/HomePage.tsx';
@@ -68,5 +68,6 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <RouterProvider router={router} />
     <PageScrollbar />
+    <LoadingScreen />
   </StrictMode>,
 );

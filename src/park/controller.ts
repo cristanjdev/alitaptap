@@ -1,3 +1,4 @@
+import type { Growth } from './growing.ts';
 import { createFlight, type LanternFlight } from './lantern-flight.ts';
 import type { Vec2 } from './layout.ts';
 import { createTouch, type ParkTouch } from './touch.ts';
@@ -77,6 +78,8 @@ export interface ParkController {
   flare: (slug: string) => void;
   /** The camera's flight to a lantern's close-up and back. */
   flight: LanternFlight;
+  /** The tree growing for a pet whose memorial was just made, if any. */
+  growth: Growth | null;
   /** What the visitor points at or has just tapped. */
   touch: ParkTouch;
   /** Called a few times a second while the visitor moves, and once when they stop. */
@@ -109,6 +112,7 @@ export function createController(start: Vec2 & { yaw: number }): ParkController 
     jump: () => false,
     flare: () => undefined,
     flight: createFlight(),
+    growth: null,
     touch: createTouch(),
     subscribe(listener) {
       listeners.add(listener);

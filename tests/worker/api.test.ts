@@ -45,7 +45,7 @@ const BANTAY = 'bantay-b3sw5h';
 describe('reads', () => {
   it('serves the sample Cebu park: one grove of 50 lanterns', async () => {
     const park = await call('/api/parks/cebu');
-    expect(park.body as ParkSummary).toEqual({ place: 'cebu', groves: 1, lanterns: 50, open: true });
+    expect(park.body as ParkSummary).toEqual({ place: 'cebu', groves: 1, lanterns: 50, trees: 50, open: true });
     const grove = (await call('/api/parks/cebu/groves/0')).body as Grove;
     expect(grove.lanterns.map((l) => l.slot)).toEqual(Array.from({ length: 50 }, (_, i) => i));
     expect((await call('/api/parks/atlantis')).status).toBe(404);

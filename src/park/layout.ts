@@ -1,15 +1,16 @@
 import { hashString, seededRandom } from '../../shared/random.ts';
-import { GROVE_SIZE } from '../../shared/types.ts';
+import { GROVE_SIZE, LANTERN_TREES } from '../../shared/types.ts';
 
 /**
  * The shape of an island park, in metres. x runs east, z runs south (three.js), so a camera
  * with yaw 0 looks north. The sun sets in the west (-x). Pure data, shared by the 3D scene,
- * the round map and the "nearby lanterns" list. Each park gets its own coastline from its
- * code, but the same plan: a plaza in the middle, lantern trees in rings, a beach all round,
- * and a bamboo boardwalk east into the mangroves.
+ * the round map and the "nearby lanterns" list. Each grove of each park gets its own coastline
+ * and its own places for trees, but the same plan: a plaza in the middle, lantern trees in rings,
+ * a beach all round, and a bamboo boardwalk east into the mangroves.
  *
- * A grove's 150 lanterns hang on 50 trees, three per tree. Slot s hangs on tree s % 50, so a
- * young grove spreads one lantern per tree before any tree gets a second.
+ * A grove's 150 lanterns hang on 50 trees, three per tree. Slot s hangs on tree s % 50, so each
+ * of the first 50 pets grows a tree of its own before any tree gets a second lantern. A tree
+ * stands only where a lantern hangs, so the trees are always as many as the pets make them.
  */
 
 export interface Vec2 {
@@ -48,7 +49,8 @@ export interface ParkLayout {
   boardwalk: Segment;
   mangroves: Vec2[];
   trees: Tree[];
-  spots: LanternSpot[];
+  /** By slot. Null where the tree has not grown yet. */
+  spots: (LanternSpot | null)[];
   benches: (Vec2 & { angle: number })[];
   obstacles: Circle[];
   spawn: Vec2 & { yaw: number };
@@ -59,8 +61,9 @@ export const EYE_HEIGHT = 1.6;
 /** How high a tree's first lantern hangs, just above eye level, and how much higher each next one. */
 export const LANTERN_HEIGHT = 2.05;
 export const LANTERN_HEIGHT_STEP = 0.12;
-export const LANTERN_TREES = 50;
 export const LANTERNS_PER_TREE = GROVE_SIZE / LANTERN_TREES;
+/** Trees without lanterns, near the shore, so that a new park isn't bare. */
+export const PLAIN_TREES = 14;
 export const BENCH_HALF_LENGTH = 0.9;
 export const BENCH_HALF_DEPTH = 0.25;
 export const BENCH_SEAT_HEIGHT = 0.5;
@@ -112,8 +115,13 @@ export function distanceToSegment(p: Vec2, s: Segment): number {
 
 const angleOf = (theta: number) => ((theta % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
 
-export function buildLayout(place: string): ParkLayout {
-  const next = seededRandom(hashString(`park:${place}`));
+/** How many trees these lanterns make. */
+export const treesOf = (lanterns: readonly { slot: number }[]): number =>
+  new Set(lanterns.map((lantern) => lantern.slot % LANTERN_TREES)).size;
+
+/** One grove of a park, with the trees that `slots` hang on; without it, with every tree. */
+export function buildLayout(place: string, grove = 0, slots?: readonly number[]): ParkLayout {
+  const next = seededRandom(hashString(grove === 0 ? `park:${place}` : `park:${place}:${grove}`));
   const shape = [next() * 6.283, next() * 6.283, next() * 6.283];
 
   const coast: Vec2[] = [];
@@ -143,7 +151,7 @@ export function buildLayout(place: string): ParkLayout {
   const onPath = (p: Vec2, clearance: number) => paths.some((s) => distanceToSegment(p, s) < s.width / 2 + clearance);
 
   // Lantern trees, ring by ring, each ring ordered from START_ANGLE clockwise (north first).
-  const trees: Tree[] = [];
+  const all: Tree[] = [];
   for (const [ringRadius, count] of RINGS) {
     const offset = next() * 0.3;
     const ring: Tree[] = [];
@@ -159,14 +167,33 @@ export function buildLayout(place: string): ParkLayout {
       }
       ring.push({ ...spot, height: 3.1 + next() * 0.35, canopy: 2.1 + next() * 0.6, lanterns: true, rotation: next() * Math.PI * 2 });
     }
-    trees.push(...ring);
+    all.push(...ring);
   }
 
-  const spots: LanternSpot[] = [];
+  // Trees without lanterns, between the outer ring and the shore.
+  for (let i = 0; i < 70 && all.length < LANTERN_TREES + PLAIN_TREES; i++) {
+    const theta = next() * Math.PI * 2;
+    const edge = coastRadius(theta, shape);
+    const radius = 39 + next() * Math.max(0, edge - 42);
+    const spot = { x: radius * Math.cos(theta), z: radius * Math.sin(theta) };
+    const fromEast = Math.min(angleOf(theta), 2 * Math.PI - angleOf(theta));
+    if (radius > edge - 2.5 || onPath(spot, 1.4) || fromEast < 0.15) continue;
+    if (all.some((t) => Math.hypot(t.x - spot.x, t.z - spot.z) < 4.5)) continue;
+    all.push({ ...spot, height: 2.8 + next() * 1, canopy: 1.8 + next() * 0.9, lanterns: false, rotation: next() * 6.283 });
+  }
+
+  const grown = slots && new Set(slots.map((slot) => slot % LANTERN_TREES));
+  const trees = all.filter((tree, i) => !tree.lanterns || !grown || grown.has(i));
+
+  const spots: (LanternSpot | null)[] = [];
   for (let slot = 0; slot < GROVE_SIZE; slot++) {
-    const treeIndex = slot % LANTERN_TREES;
     const branch = Math.floor(slot / LANTERN_TREES);
-    const tree = trees[treeIndex]!;
+    const tree = all[slot % LANTERN_TREES]!;
+    const treeIndex = trees.indexOf(tree);
+    if (treeIndex < 0) {
+      spots.push(null);
+      continue;
+    }
     // Hang the first lantern on the side facing the plaza, so paths show the photos.
     const toPlaza = Math.atan2(-tree.z, -tree.x);
     const angle = toPlaza + (branch * 2 * Math.PI) / LANTERNS_PER_TREE + (branch ? tree.rotation * 0.2 : 0);
@@ -176,18 +203,6 @@ export function buildLayout(place: string): ParkLayout {
       y: LANTERN_HEIGHT + LANTERN_HEIGHT_STEP * branch,
       tree: treeIndex,
     });
-  }
-
-  // Scenery trees between the outer ring and the shore.
-  for (let i = 0; i < 70 && trees.length < LANTERN_TREES + 36; i++) {
-    const theta = next() * Math.PI * 2;
-    const edge = coastRadius(theta, shape);
-    const radius = 39 + next() * Math.max(0, edge - 42);
-    const spot = { x: radius * Math.cos(theta), z: radius * Math.sin(theta) };
-    const fromEast = Math.min(angleOf(theta), 2 * Math.PI - angleOf(theta));
-    if (radius > edge - 2.5 || onPath(spot, 1.4) || fromEast < 0.15) continue;
-    if (trees.some((t) => Math.hypot(t.x - spot.x, t.z - spot.z) < 4.5)) continue;
-    trees.push({ ...spot, height: 2.8 + next() * 1, canopy: 1.8 + next() * 0.9, lanterns: false, rotation: next() * 6.283 });
   }
 
   const mangroves: Vec2[] = [];
@@ -201,6 +216,18 @@ export function buildLayout(place: string): ParkLayout {
     const theta = (deg * Math.PI) / 180;
     return { x: 8.6 * Math.cos(theta), z: 8.6 * Math.sin(theta), angle: theta };
   });
+
+  // Visitors start on the south side of the plaza, turned a little when a tree is in the way there
+  // or would stand between them and the camera behind them. Not beside a bench, which asks to be sat on.
+  const room = (theta: number) => {
+    const view: Segment = { from: { x: 0, z: 0 }, to: { x: 16 * Math.sin(theta), z: 16 * Math.cos(theta) }, width: 0 };
+    const start = { x: 10.5 * Math.sin(theta), z: 10.5 * Math.cos(theta) };
+    return Math.min(
+      ...all.map((tree) => distanceToSegment(tree, view)),
+      ...benches.map((bench) => Math.hypot(bench.x - start.x, bench.z - start.z) - 0.4),
+    );
+  };
+  const turn = [0, 0.1, -0.1, 0.2, 0.3, 0.4, 0.5].find((theta) => room(theta) > 2.5) ?? 0;
 
   const obstacles: Circle[] = [
     { x: 0, z: 0, r: 0.6 },
@@ -220,7 +247,7 @@ export function buildLayout(place: string): ParkLayout {
     spots,
     benches,
     obstacles,
-    spawn: { x: 0, z: 10.5, yaw: 0 },
+    spawn: { x: 10.5 * Math.sin(turn), z: 10.5 * Math.cos(turn), yaw: turn },
     bounds: { minX: Math.min(...xs) - 2, maxX: Math.max(...xs) + 2, minZ: Math.min(...zs) - 2, maxZ: Math.max(...zs) + 2 },
   };
 }

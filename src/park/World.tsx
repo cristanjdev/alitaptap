@@ -2,8 +2,9 @@ import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { hashString, seededRandom } from '../../shared/random.ts';
-import type { Lantern } from '../../shared/types.ts';
+import { LANTERN_TREES, type Lantern } from '../../shared/types.ts';
 import type { ParkController } from './controller.ts';
+import { grow, treeGlow, treeSize } from './growing.ts';
 import { STRING_TOP } from './lantern-flight.ts';
 import {
   BENCH_SEAT_OFFSETS,
@@ -453,6 +454,11 @@ interface BuiltWorld {
   /** How much lantern light each tree has, 0 to 1; and the boughs, one for each lantern spot. */
   lit: Float32Array;
   boughs: THREE.InstancedMesh;
+  boughSlots: number[];
+  /** What else stands with a tree, and which tree each copy belongs to. */
+  around: { mesh: THREE.InstancedMesh; trees: number[] }[];
+  /** The tree that is growing, how it is drawn now, and its parts at their full size. */
+  growing: { tree: number; size: THREE.Matrix4; glow: number; parts: { mesh: THREE.InstancedMesh; index: number; full: THREE.Matrix4 }[] } | null;
   lamp: { body: THREE.MeshBasicMaterial; glow: THREE.Sprite; pool: THREE.MeshBasicMaterial; light: THREE.PointLight; level: number };
   treeLife: TreeLife;
   seaUniforms: { uTime: { value: number } };
@@ -494,15 +500,41 @@ const plain = new THREE.Color('#FFFFFF');
 const litAttribute = (mesh: THREE.InstancedMesh, count: number) =>
   mesh.geometry.setAttribute('aLit', new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, count)), 1));
 
-function sortTrees({ trees, lit }: BuiltWorld, x: number, z: number): void {
+const sized = new THREE.Matrix4();
+
+/** Draws one tree, and all that hangs on it, smaller than it will be. */
+function sizeTree(built: BuiltWorld, tree: number, at: Vec2, { tall, wide }: { tall: number; wide: number }): void {
+  built.growing ??= {
+    tree,
+    size: new THREE.Matrix4(),
+    glow: 0,
+    parts: built.around.flatMap(({ mesh, trees }) =>
+      trees.flatMap((owner, index) => {
+        if (owner !== tree) return [];
+        const full = new THREE.Matrix4();
+        mesh.getMatrixAt(index, full);
+        return [{ mesh, index, full }];
+      }),
+    ),
+  };
+  const { size, parts } = built.growing;
+  // From the ground at its trunk.
+  size.makeScale(wide, tall, wide).setPosition(at.x * (1 - wide), 0, at.z * (1 - wide));
+  for (const { mesh, index, full } of parts) {
+    mesh.setMatrixAt(index, sized.multiplyMatrices(size, full));
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+function sortTrees({ trees, lit, growing }: BuiltWorld, x: number, z: number): void {
   trees.forEach(({ near, far, places }, part) => {
     near.count = 0;
     far.count = 0;
     places.forEach((place, i) => {
       const mesh = Math.hypot(place.elements[12]! - x, place.elements[14]! - z) < NEAR_TREES ? near : far;
-      mesh.setMatrixAt(mesh.count, place);
+      mesh.setMatrixAt(mesh.count, growing?.tree === i ? sized.multiplyMatrices(growing.size, place) : place);
       mesh.setColorAt(mesh.count, part === 1 ? shades[i % shades.length]! : plain);
-      mesh.geometry.getAttribute('aLit').setX(mesh.count, lit[i]!);
+      mesh.geometry.getAttribute('aLit').setX(mesh.count, growing?.tree === i ? lit[i]! * growing.glow : lit[i]!);
       mesh.count++;
     });
     for (const mesh of [near, far]) {
@@ -809,28 +841,33 @@ function buildWorld(layout: ParkLayout): BuiltWorld {
     return { near, far, places };
   };
   const trees = [detailed(treeWood, matTree, woods), detailed(treeCrown, matLeaves, crowns)];
-  group.add(instanced(treeSprouts(), matLeaves, layout.trees.map((t) => ({ position: [t.x, 0, t.z], rotation: [0, t.rotation, 0] }))));
-  group.add(
-    instanced(
-      flat(new THREE.PlaneGeometry(3.4, 3.4), 0.03),
-      new THREE.MeshBasicMaterial({ map: shadeTexture(), transparent: true, depthWrite: false }),
-      layout.trees.map((t) => ({ position: [t.x, 0, t.z] })),
-    ),
+  const everyTree = layout.trees.map((_, i) => i);
+  const sprouts = instanced(treeSprouts(), matLeaves, layout.trees.map((t) => ({ position: [t.x, 0, t.z], rotation: [0, t.rotation, 0] })));
+  const shade = instanced(
+    flat(new THREE.PlaneGeometry(3.4, 3.4), 0.03),
+    new THREE.MeshBasicMaterial({ map: shadeTexture(), transparent: true, depthWrite: false }),
+    layout.trees.map((t) => ({ position: [t.x, 0, t.z] })),
   );
+  group.add(sprouts, shade);
 
   // A bough out to each lantern, passing over it where its string is tied, and hanging sampaguita garlands.
+  const boughSlots = layout.spots.flatMap((spot, slot) => (spot ? [slot] : []));
+  const boughTrees = boughSlots.map((slot) => layout.spots[slot]!.tree);
+  const garlandTrees: number[] = [];
   const sampaguitaTransforms: { position: [number, number, number]; rotation: [number, number, number]; scale: [number, number, number] }[] = [];
   const boughs = instanced(
     lanternBough(),
     matTree,
-    layout.spots.map((spot, idx) => {
+    boughSlots.map((idx) => {
+      const spot = layout.spots[idx]!;
       const tree = layout.trees[spot.tree]!;
       const dx = spot.x - tree.x;
       const dz = spot.z - tree.z;
       const length = Math.hypot(dx, dz);
       const yaw = -Math.atan2(dz, dx);
       // Add delicate hanging sampaguita strands on outer lantern branches (every first spot per tree)
-      if (idx < 50) {
+      if (idx < LANTERN_TREES) {
+        garlandTrees.push(spot.tree);
         const sx = tree.x + dx * 0.72;
         const sz = tree.z + dz * 0.72;
         sampaguitaTransforms.push({
@@ -846,17 +883,13 @@ function buildWorld(layout: ParkLayout): BuiltWorld {
       };
     }),
   );
-  litAttribute(boughs, layout.spots.length);
-  group.add(boughs);
-  if (sampaguitaTransforms.length > 0) {
-    group.add(
-      instanced(
-        buildSampaguitaGarlandGeometry(),
-        new THREE.MeshStandardMaterial({ color: '#FFFDF7', emissive: '#FFF0C4', emissiveIntensity: 0.24, roughness: 0.45 }),
-        sampaguitaTransforms,
-      ),
-    );
-  }
+  litAttribute(boughs, boughSlots.length);
+  const garlands = instanced(
+    buildSampaguitaGarlandGeometry(),
+    new THREE.MeshStandardMaterial({ color: '#FFFDF7', emissive: '#FFF0C4', emissiveIntensity: 0.24, roughness: 0.45 }),
+    sampaguitaTransforms,
+  );
+  group.add(boughs, garlands);
 
   // Interactive 3D Meadow Grass Clumps & Wildflowers / Sampaguita Sprigs
   const sharedPlayerVel = { value: new THREE.Vector2(0, 0) };
@@ -1067,6 +1100,14 @@ function buildWorld(layout: ParkLayout): BuiltWorld {
     trees,
     lit: new Float32Array(layout.trees.length),
     boughs,
+    boughSlots,
+    around: [
+      { mesh: sprouts, trees: everyTree },
+      { mesh: shade, trees: everyTree },
+      { mesh: boughs, trees: boughTrees },
+      { mesh: garlands, trees: garlandTrees },
+    ],
+    growing: null,
     lamp: { body: lampBody, glow: lampGlow, pool: lampPool, light: lampLight, level: 1 },
     treeLife,
     seaUniforms,
@@ -1131,10 +1172,11 @@ export function World({
     const hung = new Set(lanterns.map((lantern) => lantern.slot));
     built.lit.fill(0);
     const boughs = built.boughs.geometry.getAttribute('aLit');
-    layout.spots.forEach((spot, slot) => {
+    built.boughSlots.forEach((slot, i) => {
       const lit = hung.has(slot);
-      boughs.setX(slot, lit ? 1 : 0);
-      if (lit) built.lit[spot.tree] = Math.min(1, (built.lit[spot.tree] || 0.35) + 0.25);
+      const { tree } = layout.spots[slot]!;
+      boughs.setX(i, lit ? 1 : 0);
+      if (lit) built.lit[tree] = Math.min(1, (built.lit[tree] || 0.35) + 0.25);
     });
     boughs.needsUpdate = true;
     treesSortedAt.current.built = null;
@@ -1144,6 +1186,23 @@ export function World({
     const dt = Math.min(rawDelta, 0.05);
     const t = clock.elapsedTime;
     built.seaUniforms.uTime.value = reducedMotion ? 0 : t;
+
+    // A new pet's tree grows, and is drawn anew each frame until it has its full size.
+    const growth = controller?.growth;
+    if (growth) {
+      const slot = lanterns.find((l) => l.slug === growth.slug)?.slot ?? -1;
+      const spot = layout.spots[slot];
+      if (spot && growth.grows && built.growing?.glow !== 1) {
+        sizeTree(built, spot.tree, layout.trees[spot.tree]!, treeSize(growth));
+        const glow = treeGlow(growth);
+        built.growing!.glow = glow;
+        const boughs = built.boughs.geometry.getAttribute('aLit');
+        boughs.setX(built.boughSlots.indexOf(slot), glow);
+        boughs.needsUpdate = true;
+        treesSortedAt.current.built = null;
+      }
+      grow(growth, dt);
+    }
 
     const sorted = treesSortedAt.current;
     const { x, z } = camera.position;

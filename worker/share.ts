@@ -1,4 +1,4 @@
-import { lifeSpanYears } from '../shared/dates.ts';
+import { lifeSpanText } from '../shared/dates.ts';
 import { memorialPath } from '../shared/paths.ts';
 import { placeName } from '../shared/places.ts';
 import type { Lang, Memorial, Species } from '../shared/types.ts';
@@ -28,8 +28,7 @@ export interface InitialData {
 function describe(memorial: Memorial, lang: Lang): string {
   const kind = memorial.breed ?? SPECIES_LABEL[memorial.species];
   const where = placeName(memorial.place);
-  const { from, to } = lifeSpanYears(memorial);
-  const years = [from, to].filter(Boolean).join(' – ');
+  const years = lifeSpanText(memorial, lang === 'fil' ? 'fil-PH' : 'en-PH');
   const facts = [kind, where, years].filter(Boolean).join(' · ');
   const invite = lang === 'fil' ? `Sindihan si ${memorial.name}.` : `Light a firefly for ${memorial.name}.`;
   return `${invite} ${facts}`;

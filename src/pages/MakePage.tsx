@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type ReactNode, type Ref
 import { Link, useNavigate } from 'react-router';
 import { manilaDay } from '../../shared/dates.ts';
 import { checkDraft, type DraftField, type DraftProblem } from '../../shared/memorial-form.ts';
-import { memorialPath, withLang } from '../../shared/paths.ts';
+import { memorialPath, parkPath, withLang } from '../../shared/paths.ts';
 import { placeName } from '../../shared/places.ts';
 import { ApiError, api, errorKey } from '../api.ts';
 import { Footer } from '../components/Header.tsx';
@@ -18,6 +18,7 @@ import { signInChanged, useSignedIn } from '../lib/account.ts';
 import { lifeYears, longDate } from '../lib/format.ts';
 import { useReducedMotion, useTitle } from '../lib/hooks.ts';
 import { centredCrop, cropSide, openPicture, preparePhoto, SMALL_SIZE, type Crop, type Picture } from '../lib/photo.ts';
+import { detectQuality } from '../park/quality.ts';
 import { keepCard, renderBestShareCardJpeg, shareCardBio } from '../lib/share-card.ts';
 
 /**
@@ -199,7 +200,7 @@ export default function MakePage() {
           form.append('sensitive', '1');
         } else {
           const petPlace = placeName(pet.place);
-          const petYears = lifeYears(pet);
+          const petYears = lifeYears(pet, lang);
           card = await renderBestShareCardJpeg(
             {
               name: pet.name,
@@ -228,7 +229,13 @@ export default function MakePage() {
       } catch {
         // Nothing kept, nothing to clear.
       }
-      navigate(memorialPath(made.slug, lang), { state: { made } });
+      // In the parks now: they watch its tree grow there first, and its page comes after.
+      const { webgl2, saveData } = detectQuality();
+      const lantern =
+        made.status === 'published' && pet.visibility === 'public' && webgl2 && !saveData
+          ? await api.memorial(made.slug).then((memorial) => memorial.lantern, () => null)
+          : null;
+      navigate(lantern ? parkPath(lantern.place, lang, made.slug) : memorialPath(made.slug, lang), { state: { made } });
     } catch (cause) {
       setSaving(null);
       if (cause instanceof ApiError) {

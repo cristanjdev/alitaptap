@@ -4,7 +4,7 @@ import { manilaDay } from '../../shared/dates.ts';
 import { checkDraft, type DraftField, type DraftProblem } from '../../shared/memorial-form.ts';
 import { memorialPath, withLang } from '../../shared/paths.ts';
 import { placeName } from '../../shared/places.ts';
-import type { Memorial } from '../../shared/types.ts';
+import type { Lang, Memorial } from '../../shared/types.ts';
 import { ApiError, api, errorKey } from '../api.ts';
 import { Dialog } from '../components/Dialog.tsx';
 import { Footer } from '../components/Header.tsx';
@@ -121,8 +121,8 @@ type PhotoMode = 'keep' | 'replace' | 'remove';
 type Saving = null | 'preparing' | 'saving';
 
 /** What a share card says: a new card is drawn when it changes. */
-const cardWords = (fields: Fields): string =>
-  `${fields.name.trim()}\n${lifeYears(draftOf(fields)) || fields.species}`;
+const cardWords = (fields: Fields, lang: Lang): string =>
+  `${fields.name.trim()}\n${lifeYears(draftOf(fields), lang) || fields.species}`;
 
 /** The saved photo, for drawing a new share card. Same-site photos never taint the canvas. */
 async function loadImage(url: string): Promise<HTMLImageElement> {
@@ -208,7 +208,7 @@ function EditForm({ memorial, onGone }: { memorial: Memorial; onGone: () => void
     if (!check.ok) return showProblem(check.field, check.problem);
     const pet = check.pet;
     const petPlace = placeName(pet.place);
-    const petYears = lifeYears(pet);
+    const petYears = lifeYears(pet, lang);
     const card = (photo: CanvasImageSource): CardContent => ({
       name: pet.name,
       line: shareCardBio({
@@ -244,7 +244,7 @@ function EditForm({ memorial, onGone }: { memorial: Memorial; onGone: () => void
         } else {
           // The share card shows the name and years: draw it again when they change, or
           // when there is none yet (the photo was sensitive, or drawing failed before).
-          const wordsChanged = cardWords(fields) !== cardWords(original);
+          const wordsChanged = cardWords(fields, lang) !== cardWords(original, lang);
           if (wordsChanged || markedBefore || !current.card) {
             try {
               const image = await loadImage(current.large ?? current.small ?? '');

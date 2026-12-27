@@ -248,15 +248,16 @@ describe('database', () => {
       expect(await rpc('service_role', `public.update_pet($1, $2, '{"breed":"Aspin mix"}'::jsonb)`, [DEMO_OWNER, BANTAY])).toBe(true);
     });
 
-    it('takes the lantern down when a pet goes unlisted, and hangs a new one when it comes back', async () => {
+    it('takes the lantern down when a pet goes unlisted, and gives its free place back when it returns', async () => {
       const slug = slugOf('Mingming', 'cebu');
       const lantern = () => db.one<{ park: string | null; slot: number | null }>(
         'select park, slot from public.pets where slug = $1', [slug]);
-      expect((await lantern()).park).toBe('cebu');
+      const before = await lantern();
+      expect(before.park).toBe('cebu');
       await rpc('service_role', `public.update_pet($1, $2, '{"visibility":"unlisted"}'::jsonb)`, [DEMO_OWNER, slug]);
       expect(await lantern()).toEqual({ park: null, slot: null });
       await rpc('service_role', `public.update_pet($1, $2, '{"visibility":"public"}'::jsonb)`, [DEMO_OWNER, slug]);
-      expect(await lantern()).toEqual({ park: 'cebu', slot: 50 });
+      expect(await lantern()).toEqual(before);
     });
 
     it('opens a new grove after 150 lanterns', async () => {
@@ -267,7 +268,38 @@ describe('database', () => {
       const last = await db.one<{ grove: number; slot: number }>(
         `select grove, slot from public.pets where name = 'Pet 150' and place_code = 'batanes'`);
       expect(last).toEqual({ grove: 1, slot: 0 });
-      expect(await rpc('anon', `public.get_park('batanes')`)).toEqual({ place: 'batanes', groves: 2, lanterns: 151, open: true });
+      expect(await rpc('anon', `public.get_park('batanes')`)).toEqual({ place: 'batanes', groves: 2, lanterns: 151, trees: 51, open: true });
+    });
+
+    it("gives a deleted pet's place to the next one, and only then grows the park", async () => {
+      const place = (name: string) => db.one<{ grove: number; slot: number }>(
+        `select grove, slot from public.pets where name = $1 and place_code = 'batanes'`, [name]);
+      const add = (name: string) => rpc('service_role', `public.create_pet($1, $2::jsonb)`,
+        [DEMO_OWNER, JSON.stringify({ name, species: 'aspin', place: 'batanes' })]);
+      const kept = await place('Pet 60');
+      await db.rows(`delete from public.pets where name in ('Pet 7', 'Pet 90') and place_code = 'batanes'`);
+      // Tree 7 still has its second and third lanterns, so no tree is lost.
+      expect(await rpc('anon', `public.get_park('batanes')`)).toMatchObject({ groves: 2, lanterns: 149, trees: 51 });
+
+      for (const name of ['Kapalit', 'Kasunod', 'Sibol']) await add(name);
+      expect(await place('Kapalit')).toEqual({ grove: 0, slot: 7 });
+      expect(await place('Kasunod')).toEqual({ grove: 0, slot: 90 });
+      expect(await place('Sibol')).toEqual({ grove: 1, slot: 1 });
+      expect(await place('Pet 60')).toEqual(kept);
+      expect(await rpc('anon', `public.get_park('batanes')`)).toMatchObject({ groves: 2, lanterns: 152, trees: 52 });
+      const list = await rpc<{ parks: { code: string }[] }>('anon', 'public.park_list()');
+      expect(list.parks.find((p) => p.code === 'batanes')).toEqual({ code: 'batanes', open: true, lanterns: 152, trees: 52, groves: 2 });
+
+      // Its island park gives the same places away, on its own.
+      const doubles = await db.one<{ n: number }>(`select count(*)::int as n from (
+        select 1 from public.pets where island_park is not null group by island_park, island_grove, island_slot having count(*) > 1) d`);
+      expect(doubles.n).toBe(0);
+    });
+
+    it('tells owners which park their pets hang in', async () => {
+      const pets = await rpc<{ slug: string; park: string | null }[]>('service_role', 'public.list_pets_for($1)', [DEMO_OWNER]);
+      expect(pets.find((p) => p.slug === BANTAY)!.park).toBe('cebu');
+      expect(pets.find((p) => p.slug === UNLISTED)!.park).toBeNull();
     });
 
     it('hangs pets with no place in the "all islands" park, with an unguessable slug', async () => {

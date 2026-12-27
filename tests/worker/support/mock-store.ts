@@ -6,6 +6,7 @@ import { materialise, SAMPLE_PETS } from '../../../shared/sample-data.ts';
 import {
   DATE_KINDS,
   GROVE_SIZE,
+  LANTERN_TREES,
   type DateKind,
   type DatesTodayItem,
   type DeathWording,
@@ -343,8 +344,19 @@ export class MockStore implements Store {
   async getPark(place: string): Promise<ParkSummary | null> {
     const code = this.layout === 'island' && getPlace(place) ? islandParkFor(place) : place;
     if (!this.parkCodes().includes(code)) return null;
-    const lanterns = [...this.pets.values()].filter((e) => this.lantern(e)?.park === code).length;
-    return { place: code, groves: (this.nextSlot.get(code)?.grove ?? 0) + 1, lanterns, open: !this.closed.has(code) };
+    return { place: code, ...this.countPark(code), open: !this.closed.has(code) };
+  }
+
+  protected countPark(code: string): { groves: number; lanterns: number; trees: number } {
+    const hung = [...this.pets.values()].flatMap((entry) => {
+      const lantern = this.lantern(entry);
+      return lantern?.park === code ? [lantern] : [];
+    });
+    return {
+      groves: (this.nextSlot.get(code)?.grove ?? 0) + 1,
+      lanterns: hung.length,
+      trees: new Set(hung.map(({ grove, slot }) => `${grove}:${slot % LANTERN_TREES}`)).size,
+    };
   }
 
   protected parkCodes(layout: ParkLayout = this.layout): string[] {
@@ -352,16 +364,11 @@ export class MockStore implements Store {
   }
 
   async parkList(): Promise<ParkList> {
-    const counts = new Map<string, number>();
-    for (const entry of this.pets.values()) {
-      const park = this.lantern(entry)?.park;
-      if (park) counts.set(park, (counts.get(park) ?? 0) + 1);
-    }
     return {
       layout: this.layout,
       parks: this.parkCodes()
         .toSorted()
-        .map((code) => ({ code, open: !this.closed.has(code), lanterns: counts.get(code) ?? 0 })),
+        .map((code) => ({ code, open: !this.closed.has(code), ...this.countPark(code) })),
     };
   }
 
@@ -533,12 +540,24 @@ export class MockStore implements Store {
     if (this.events.length > 1000) this.events.shift();
   }
 
-  /** The next lantern slot in a park, opening a new grove when the current one is full. */
+  /** The first place left free in a park, or the next one, opening a new grove when the last is full. */
   protected takeSlot(park: string): { grove: number; slot: number } {
+    const taken = new Set(
+      [...this.pets.values()].flatMap(({ lanterns }) =>
+        PARK_LAYOUTS.flatMap((layout) => {
+          const hung = lanterns[layout];
+          return hung?.park === park ? [hung.grove * GROVE_SIZE + hung.slot] : [];
+        }),
+      ),
+    );
     const next = this.nextSlot.get(park) ?? { grove: 0, slot: 0 };
-    const taken = next.slot >= GROVE_SIZE ? { grove: next.grove + 1, slot: 0 } : next;
-    this.nextSlot.set(park, { grove: taken.grove, slot: taken.slot + 1 });
-    return taken;
+    const used = next.grove * GROVE_SIZE + next.slot;
+    for (let at = 0; at < used; at++) {
+      if (!taken.has(at)) return { grove: Math.floor(at / GROVE_SIZE), slot: at % GROVE_SIZE };
+    }
+    const fresh = next.slot >= GROVE_SIZE ? { grove: next.grove + 1, slot: 0 } : next;
+    this.nextSlot.set(park, { grove: fresh.grove, slot: fresh.slot + 1 });
+    return fresh;
   }
 
   /**
@@ -609,6 +628,7 @@ export class MockStore implements Store {
         status: entry.status,
         role: entry.owner === owner ? ('owner' as const) : ('family' as const),
         photo: entry.photo && !entry.photo.sensitive ? entry.photo.small : null,
+        park: this.lantern(entry)?.park ?? null,
         createdAt: entry.createdAt,
       }));
   }

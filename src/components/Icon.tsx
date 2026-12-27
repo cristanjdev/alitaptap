@@ -2,7 +2,8 @@
 export type IconName =
   | 'search' | 'back' | 'forward' | 'chevron-left' | 'chevron-right' | 'chevron-down' | 'calendar' | 'light' | 'sampaguita' | 'favourite' | 'message' | 'hide' | 'report'
   | 'list' | 'map' | 'plus' | 'minus' | 'close' | 'share' | 'link' | 'qr' | 'dot' | 'walk' | 'menu' | 'photo'
-  | 'edit' | 'download' | 'trash' | 'globe' | 'lock' | 'check';
+  | 'edit' | 'download' | 'trash' | 'globe' | 'lock' | 'check'
+  | 'tree' | 'paw' | 'cake' | 'candle' | 'pin';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   search: (
@@ -49,6 +50,12 @@ const PATHS: Record<IconName, React.ReactNode> = {
     <>
       <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z" />
       <path d="M13.5 6.5l4 4" />
+    </>
+  ),
+  tree: (
+    <>
+      <path d="M12 21v-8M12 17l3.5-3" />
+      <path d="M8 14.5a4.2 4.2 0 0 1-1.6-8A5.6 5.6 0 0 1 17 5.6a4.6 4.6 0 0 1-.6 8.9" />
     </>
   ),
   download: <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />,
@@ -118,6 +125,34 @@ const PATHS: Record<IconName, React.ReactNode> = {
     <>
       <circle cx="13" cy="4" r="2" />
       <path d="M9 21l2-6 3 3v3M7 12l3-3 4 1 2 3M11 15l1-5" />
+    </>
+  ),
+  paw: (
+    <>
+      <ellipse cx="5.2" cy="11.5" rx="1.7" ry="2.3" />
+      <ellipse cx="9.4" cy="6.4" rx="1.8" ry="2.5" />
+      <ellipse cx="14.6" cy="6.4" rx="1.8" ry="2.5" />
+      <ellipse cx="18.8" cy="11.5" rx="1.7" ry="2.3" />
+      <path d="M12 12.2c-2.8 0-5 2.9-5 5 0 1.700 1.300 2.600 2.800 2.200 1.500-.4 2.900-.4 4.400 0 1.500.4 2.800-.5 2.800-2.200 0-2.100-2.200-5-5-5z" />
+    </>
+  ),
+  cake: (
+    <>
+      <path d="M4 20.500v-6.500a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6.500M2.500 20.500h19" />
+      <path d="M4 16c1.300 1.200 2.700 1.200 4 0s2.700-1.200 4 0 2.700 1.200 4 0 2.700-1.200 4 0" />
+      <path d="M12 12V8M12 4.500v-.8" />
+    </>
+  ),
+  candle: (
+    <>
+      <path d="M8.500 21v-8.500a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1V21M5.500 21h13" />
+      <path d="M12 8.800a2.300 2.300 0 0 1-2.300-2.300C9.700 4.900 12 2.800 12 2.800s2.300 2.100 2.300 3.700A2.300 2.300 0 0 1 12 8.800z" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M12 21.500s7-6.300 7-11.700a7 7 0 1 0-14 0c0 5.400 7 11.700 7 11.700z" />
+      <circle cx="12" cy="9.800" r="2.500" />
     </>
   ),
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,

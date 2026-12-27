@@ -132,3 +132,18 @@ export function lifeSpanYears(pet: LifeSpan): { from: string | null; to: string 
     to: yearOf(pet.passed) ?? (pet.passedYear ? String(pet.passedYear) : null),
   };
 }
+
+/**
+ * The time a pet lived, in few words: "2012 – 2024", or "2012". Within a single year the year says
+ * little, so with both days known it gives the months: "November – December 2026",
+ * or "November 2026".
+ */
+export function lifeSpanText(pet: LifeSpan, locale: string): string {
+  const { from, to } = lifeSpanYears(pet);
+  if (!from || !to || from !== to) return [from, to].filter(Boolean).join(' – ');
+  if (!pet.born || !pet.passed) return from;
+  const month = (iso: string) =>
+    new Intl.DateTimeFormat(locale, { month: 'long', timeZone: 'UTC' }).format(new Date(`${iso}T00:00:00Z`));
+  const [first, last] = [month(pet.born), month(pet.passed)];
+  return first === last ? `${first} ${from}` : `${first} – ${last} ${from}`;
+}

@@ -13,52 +13,111 @@
     <meta property="og:description" content="A free pet memorial website for the Philippines." />
     <meta property="og:image" content="/og-default.png" />
     <meta name="twitter:card" content="summary_large_image" />
-    <!-- The loading state (src/components/Loading.tsx), here so it shows before anything else has arrived. -->
+    <!-- The loading state, here so it shows before anything else has arrived. src/components/Loading.tsx
+         changes the words of the screen below and puts it away; the small ones use the same drawing. -->
     <style>
       body { margin: 0; background: #081b25; }
-      .loading { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; min-height: clamp(260px, 52vh, 560px); padding: 24px; animation: loading-in 0.35s ease 0.15s both; }
-      .loading-screen { min-height: 100vh; min-height: 100dvh; }
-      .loading-mark { position: relative; display: grid; place-items: center; width: clamp(84px, 11vmin, 108px); aspect-ratio: 1; }
-      .loading-mark svg { width: 54%; height: auto; }
-      .loading-mark::before, .loading-mark::after { content: ''; position: absolute; inset: 0; border-radius: 50%; }
-      .loading-mark::before { background: conic-gradient(rgba(244, 201, 93, 0) 25%, #f4c95d 100%); -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); box-sizing: border-box; animation: loading-turn 1.5s linear infinite; }
-      .loading-mark::after { background: radial-gradient(circle at 50% 13.5px, #fffdf2 2.5px, rgba(244, 201, 93, 0.75) 3.5px, rgba(244, 201, 93, 0) 12px); inset: -12px; animation: loading-turn 1.5s linear infinite; }
-      .loading-label { font: 500 15px/1.4 'Plus Jakarta Sans Variable', system-ui, -apple-system, 'Segoe UI', sans-serif; letter-spacing: 0.01em; color: #9db6c0; text-align: center; }
-      .loading-label { position: relative; }
-      .loading-note { position: absolute; top: calc(100% + 8px); left: 50%; width: max-content; max-width: calc(100vw - 48px); text-wrap: balance; transform: translateX(-50%); color: #ffe39a; font-weight: 600; animation: loading-in 0.35s ease both; }
+      .loading-art { position: absolute; }
+      .loading { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; min-height: clamp(260px, 52vh, 560px); padding: 24px; animation: loading-in 0.35s ease 0.15s both; }
+      .loading-lantern { --size: 96px; --cord: 0px; position: relative; width: var(--size); height: var(--size); transform-origin: 50% calc(-1.5 * var(--size)); animation: loading-swing 5.6s ease-in-out infinite; }
+      .loading-lantern::before { content: ''; position: absolute; left: calc(50% - 0.75px); bottom: 98%; width: 1.5px; height: var(--cord); background: #8d7a4e; }
+      .loading-lantern svg, .loading-glow { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .loading-glow { animation: loading-light 1.4s ease-out 0.35s both, loading-flame 4.6s ease-in-out 1.75s infinite; }
+      .loading-glow::before { content: ''; position: absolute; inset: -72%; border-radius: 50%; background: radial-gradient(closest-side, rgba(233, 184, 92, 0.2), rgba(233, 184, 92, 0)); }
+      .loading-label { font: 500 22px/1.2 'Fraunces Variable', Fraunces, Georgia, serif; color: #f5f1e8; text-align: center; text-transform: capitalize; }
       .loading-small { gap: 12px; min-height: 150px; padding: 12px; }
-      .loading-small .loading-mark { width: 60px; }
-      .loading-small .loading-label { font-size: 14px; }
+      .loading-small .loading-lantern { --size: 68px; }
+      .loading-small .loading-label { font-size: 17px; }
+
+      /* The whole screen: the park at dusk, its lanterns lit one after another. The land keeps its
+         shape on every screen: the hills stretch, the trees stay with their own edge. */
+      .loading-screen { --land: max(190px, min(40vh, 62vw)); position: fixed; inset: 0; z-index: 30; overflow: hidden; background: #081b25; transition: opacity 0.24s ease; }
+      /* The cord comes out of the dark below the site header, not through its links. */
+      .loading-screen::after { content: ''; position: absolute; inset: 0 0 auto; height: 160px; background: linear-gradient(#081b25 50%, rgba(8, 27, 37, 0)); }
+      .loading-screen[hidden] { display: none; }
+      .loading-screen[data-state='closing'] { opacity: 0; pointer-events: none; }
+      .loading-park { position: absolute; inset: 0; background: linear-gradient(#081b25, #132b3a 60%, #4a4450) no-repeat 0 0 / 100% calc(100% - var(--land) * 0.71); animation: loading-in 0.35s ease 0.15s both; }
+      .loading-land { position: absolute; left: 0; bottom: 0; width: 100%; height: var(--land); overflow: visible; }
+      .loading-land svg { overflow: visible; }
+      .loading-left { transform: translateX(min(0px, calc((100vw - 1100px) * 0.37))); }
+      .loading-right { transform: translateX(max(0px, calc((1100px - 100vw) * 0.37))); }
+      .loading-lit { animation: loading-light 1.1s ease-out 0.7s both; }
+      .loading-lit + .loading-lit { animation-delay: 1.5s; }
+      .loading-lit + .loading-lit + .loading-lit { animation-delay: 2.3s; }
+      .loading-lit + .loading-lit + .loading-lit + .loading-lit { animation-delay: 3.1s; }
+      .loading-screen .loading { position: absolute; left: 0; right: 0; top: 0; bottom: max(calc(var(--land) - 3vh), 37vh); min-height: 0; padding: 0 24px; justify-content: flex-end; gap: clamp(14px, 4vh, 34px); }
+      .loading-screen .loading-lantern { --size: clamp(76px, 21vh, 164px); --cord: 100vh; transform-origin: 50% -33vh; }
+      .loading-screen .loading-label { font-size: clamp(22px, 4vh, 30px); }
+
       @keyframes loading-in { from { opacity: 0; } }
-      @keyframes loading-turn { to { transform: rotate(1turn); } }
-      @keyframes loading-breathe { 50% { opacity: 0.45; } }
+      @keyframes loading-light { from { opacity: 0; } to { opacity: 0.9; } }
+      @keyframes loading-flame { 0%, 100% { opacity: 0.9; } 30% { opacity: 0.74; } 58% { opacity: 1; } 80% { opacity: 0.82; } }
+      @keyframes loading-swing { 0%, 100% { transform: rotate(-1.6deg); } 50% { transform: rotate(1.6deg); } }
       @media (prefers-reduced-motion: reduce) {
-        .loading-mark::before { background: #f4c95d; animation: loading-breathe 2.4s ease-in-out infinite; }
-        .loading-mark::after { display: none; }
+        .loading-lantern, .loading-glow, .loading-lit { animation: none; }
       }
     </style>
-    <noscript><style>.loading { display: none; }</style></noscript>
+    <noscript><style>.loading-screen { display: none; }</style></noscript>
   </head>
   <body>
-    <div id="root">
-      <div class="loading loading-screen" role="status">
-        <span class="loading-mark" aria-hidden="true">
-          <svg viewBox="0 0 64 64" width="64" height="64" fill="none">
-            <defs>
-              <radialGradient id="loading-glow"><stop offset="0%" stop-color="#FFF6CE" /><stop offset="43%" stop-color="#F4C95D" stop-opacity="0.62" /><stop offset="100%" stop-color="#F4C95D" stop-opacity="0" /></radialGradient>
-              <mask id="loading-eye"><rect width="64" height="64" fill="white" /><path d="M44.8 39C46.2 40.5 48.4 40.5 49.8 39" stroke="black" stroke-width="2.1" stroke-linecap="round" /></mask>
-            </defs>
-            <circle cx="30.5" cy="18" r="15" fill="url(#loading-glow)" />
-            <path d="M30.5 9.4C31.6 15.1 33.4 16.9 39.1 18C33.4 19.1 31.6 20.9 30.5 26.6C29.4 20.9 27.6 19.1 21.9 18C27.6 16.9 29.4 15.1 30.5 9.4Z" fill="#F4C95D" />
-            <circle cx="30.5" cy="18" r="2.4" fill="#FFFDF2" />
-            <circle cx="42" cy="16.2" r="1.3" fill="#F4C95D" opacity="0.78" />
-            <g transform="translate(2.2, 5)" mask="url(#loading-eye)">
-              <path d="M16.5 47.5C15 45.2 14.8 41.6 15.8 38C17.6 31.2 24.4 27 32.5 27C36.1 27 39.3 28 41.9 29.8L43.5 25.3C43.9 24.2 45.4 24.1 46 25.1L48.4 29L51.8 26.1C52.6 25.4 54 26 53.9 27.1L53.5 33C55.4 35.4 56.2 38.6 55.4 42C54.5 46 50.8 48.5 46 48.5H20.5C18.5 48.5 17.3 48.2 16.5 47.5Z" fill="#F3EDE2" />
-              <path d="M18.2 46.2C10.5 46.2 5.2 40.5 6.4 33C7.2 27.8 11.6 25.2 15.2 27.2C17.2 28.3 17.2 31 15.3 31.8" stroke="#F3EDE2" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round" />
-            </g>
+    <div id="root"></div>
+    <svg width="0" height="0" class="loading-art" aria-hidden="true">
+      <defs>
+        <linearGradient id="loading-dim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#54513f" /><stop offset="1" stop-color="#6d5f41" /></linearGradient>
+        <radialGradient id="loading-warm" cx="0.5" cy="0.66" r="0.72"><stop offset="0" stop-color="#fff0c2" /><stop offset="0.5" stop-color="#f2cd7c" /><stop offset="1" stop-color="#b98740" /></radialGradient>
+        <radialGradient id="loading-air"><stop offset="0" stop-color="#f0c874" stop-opacity="0.38" /><stop offset="1" stop-color="#f0c874" stop-opacity="0" /></radialGradient>
+        <g id="loading-weave">
+          <g transform="translate(17 35) scale(1.36)"><path d="M16.5 47.5C15 45.2 14.8 41.6 15.8 38C17.6 31.2 24.4 27 32.5 27C36.1 27 39.3 28 41.9 29.8L43.5 25.3C43.9 24.2 45.4 24.1 46 25.1L48.4 29L51.8 26.1C52.6 25.4 54 26 53.9 27.1L53.5 33C55.4 35.4 56.2 38.6 55.4 42C54.5 46 50.8 48.5 46 48.5H20.5C18.5 48.5 17.3 48.2 16.5 47.5Z" fill="#3c2a18" /><path d="M18.2 46.2C10.5 46.2 5.2 40.5 6.4 33C7.2 27.8 11.6 25.2 15.2 27.2C17.2 28.3 17.2 31 15.3 31.8" fill="none" stroke="#3c2a18" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round" /><path d="M44.8 39C46.2 40.5 48.4 40.5 49.8 39" fill="none" stroke="#e8c477" stroke-width="2.1" stroke-linecap="round" /></g>
+          <path d="M20 27V108M33 27V108M50 27V108M70 27V108M87 27V108M100 27V108M9 46Q60 54 111 46M9 66Q60 74 111 66M9 86Q60 94 111 86" fill="none" stroke="#7d6237" stroke-width="1.2" opacity="0.6" />
+        </g>
+        <symbol id="loading-unlit" viewBox="0 0 120 120">
+          <circle cx="60" cy="6" r="4.5" fill="none" stroke="#b98a3a" stroke-width="2.5" />
+          <path d="M32 25Q37 11 60 11T88 25Q60 31 32 25Z" fill="#b98a3a" />
+          <path d="M9 25Q60 33 111 25V105Q60 115 9 105Z" fill="url(#loading-dim)" />
+          <use href="#loading-weave" />
+          <path d="M6 21Q60 29 114 21V28Q60 36 6 28Z" fill="#b98a3a" />
+          <path d="M4 103Q60 113 116 103V110Q60 121 4 110Z" fill="#4c301e" />
+          <path d="M4 103Q60 113 116 103V106Q60 116 4 106Z" fill="#b98a3a" />
+        </symbol>
+        <symbol id="loading-flame" viewBox="0 0 120 120">
+          <path d="M9 28.4Q60 36.3 111 28.4V103.7Q60 113.3 9 103.7Z" fill="url(#loading-warm)" />
+          <use href="#loading-weave" />
+        </symbol>
+        <g id="loading-hung">
+          <path d="M60 8V-70" stroke="#5d5437" stroke-width="3" />
+          <path d="M9 25Q60 33 111 25V105Q60 115 9 105Z" fill="#3a4038" />
+          <path d="M6 21Q60 29 114 21V29Q60 37 6 29ZM4 103Q60 113 116 103V111Q60 121 4 111ZM32 25Q37 11 60 11T88 25Q60 31 32 25Z" fill="#7a5c2e" />
+        </g>
+        <g id="loading-glowing">
+          <circle cx="60" cy="66" r="150" fill="url(#loading-air)" />
+          <path d="M9 29Q60 37 111 29V103Q60 113 9 103Z" fill="#f0c874" />
+        </g>
+      </defs>
+    </svg>
+    <div class="loading-screen" id="loading-screen" data-state="open">
+      <div class="loading-park" aria-hidden="true">
+          <svg class="loading-land">
+            <svg viewBox="0 460 1536 303" preserveAspectRatio="none">
+              <path d="M0 543H1536V640H0Z" fill="#17323f" />
+              <path d="M0 552C120 530 210 520 330 536C420 546 470 550 540 552ZM1536 550C1400 522 1270 516 1130 538C1070 546 1020 550 960 551Z" fill="#1b2f3a" />
+            </svg>
+            <svg viewBox="718 460 100 303" preserveAspectRatio="xMidYMax meet"><g class="loading-middle"><path d="M497 594C498 572 494 561 485 547L489 546C496 556 500 557 510 545L513 546C504 561 502 573 504 594Z" fill="#142c2f" /><ellipse cx="462" cy="548" rx="13" ry="7" fill="#142c2f" /><ellipse cx="471" cy="540" rx="14" ry="8" fill="#142c2f" /><ellipse cx="481" cy="537" rx="15" ry="9" fill="#142c2f" /><ellipse cx="490" cy="538" rx="16" ry="10" fill="#142c2f" /><ellipse cx="500" cy="536" rx="17" ry="11" fill="#142c2f" /><ellipse cx="510" cy="537" rx="16" ry="10" fill="#142c2f" /><ellipse cx="519" cy="538" rx="15" ry="9" fill="#142c2f" /><ellipse cx="529" cy="540" rx="14" ry="8" fill="#142c2f" /><ellipse cx="538" cy="548" rx="13" ry="7" fill="#142c2f" /><path d="M698 590C698 571 696 562 688 551L691 550C697 558 700 559 708 549L710 550C704 562 702 572 704 590Z" fill="#142c2f" /><ellipse cx="669" cy="549" rx="10" ry="6" fill="#142c2f" /><ellipse cx="677" cy="545" rx="11" ry="7" fill="#142c2f" /><ellipse cx="684" cy="546" rx="12" ry="7" fill="#142c2f" /><ellipse cx="692" cy="544" rx="13" ry="8" fill="#142c2f" /><ellipse cx="700" cy="541" rx="14" ry="8" fill="#142c2f" /><ellipse cx="708" cy="542" rx="13" ry="8" fill="#142c2f" /><ellipse cx="716" cy="543" rx="12" ry="7" fill="#142c2f" /><ellipse cx="723" cy="548" rx="11" ry="7" fill="#142c2f" /><ellipse cx="731" cy="550" rx="10" ry="6" fill="#142c2f" /><path d="M867 592C868 571 865 561 857 549L860 548C867 557 870 558 879 547L882 548C874 561 872 573 874 592Z" fill="#142c2f" /><ellipse cx="835" cy="550" rx="12" ry="7" fill="#142c2f" /><ellipse cx="844" cy="544" rx="13" ry="7" fill="#142c2f" /><ellipse cx="853" cy="542" rx="13" ry="8" fill="#142c2f" /><ellipse cx="861" cy="539" rx="14" ry="9" fill="#142c2f" /><ellipse cx="870" cy="538" rx="15" ry="10" fill="#142c2f" /><ellipse cx="879" cy="542" rx="14" ry="9" fill="#142c2f" /><ellipse cx="887" cy="544" rx="13" ry="8" fill="#142c2f" /><ellipse cx="896" cy="543" rx="13" ry="7" fill="#142c2f" /><ellipse cx="905" cy="550" rx="12" ry="7" fill="#142c2f" /><path d="M1057 596C1058 573 1054 561 1044 546L1048 545C1056 556 1060 557 1071 544L1074 546C1065 561 1063 574 1065 596Z" fill="#142c2f" /><ellipse cx="1019" cy="547" rx="14" ry="8" fill="#142c2f" /><ellipse cx="1029" cy="543" rx="15" ry="9" fill="#142c2f" /><ellipse cx="1040" cy="538" rx="16" ry="10" fill="#142c2f" /><ellipse cx="1050" cy="537" rx="17" ry="10" fill="#142c2f" /><ellipse cx="1060" cy="537" rx="18" ry="11" fill="#142c2f" /><ellipse cx="1070" cy="536" rx="17" ry="10" fill="#142c2f" /><ellipse cx="1080" cy="535" rx="16" ry="10" fill="#142c2f" /><ellipse cx="1091" cy="539" rx="15" ry="9" fill="#142c2f" /><ellipse cx="1101" cy="544" rx="14" ry="8" fill="#142c2f" /><use href="#loading-hung" transform="translate(496 560) scale(0.150)" /><use href="#loading-hung" transform="translate(858 562) scale(0.133)" /><use href="#loading-hung" transform="translate(1052 560) scale(0.158)" /></g></svg>
+            <svg viewBox="0 460 1536 303" preserveAspectRatio="none"><path d="M0 604C260 566 520 588 768 584S1290 566 1536 602V763H0Z" fill="#12292a" /></svg>
+            <svg viewBox="0 460 100 303" preserveAspectRatio="xMinYMax meet"><g class="loading-left"><path d="M253 646C257 594 246 563 220 524L230 521C252 549 262 552 290 518L299 523C274 563 269 598 274 646Z" fill="#0c1f21" /><ellipse cx="154" cy="521" rx="37" ry="21" fill="#0c1f21" /><ellipse cx="181" cy="506" rx="39" ry="23" fill="#0c1f21" /><ellipse cx="208" cy="496" rx="42" ry="25" fill="#0c1f21" /><ellipse cx="235" cy="489" rx="45" ry="28" fill="#0c1f21" /><ellipse cx="262" cy="490" rx="47" ry="30" fill="#0c1f21" /><ellipse cx="289" cy="489" rx="45" ry="28" fill="#0c1f21" /><ellipse cx="316" cy="507" rx="42" ry="25" fill="#0c1f21" /><ellipse cx="343" cy="510" rx="39" ry="23" fill="#0c1f21" /><ellipse cx="370" cy="517" rx="37" ry="21" fill="#0c1f21" /><use href="#loading-hung" transform="translate(151 540) scale(0.283)" /><use href="#loading-hung" transform="translate(299 556) scale(0.317)" /></g></svg>
+            <svg viewBox="1436 460 100 303" preserveAspectRatio="xMaxYMax meet"><g class="loading-right"><path d="M1272 642C1276 587 1265 552 1236 511L1248 507C1271 537 1282 541 1312 503L1322 509C1295 552 1290 590 1295 642Z" fill="#0c1f21" /><ellipse cx="1164" cy="504" rx="40" ry="23" fill="#0c1f21" /><ellipse cx="1194" cy="490" rx="43" ry="25" fill="#0c1f21" /><ellipse cx="1223" cy="485" rx="46" ry="28" fill="#0c1f21" /><ellipse cx="1253" cy="482" rx="48" ry="30" fill="#0c1f21" /><ellipse cx="1282" cy="484" rx="51" ry="32" fill="#0c1f21" /><ellipse cx="1311" cy="476" rx="48" ry="30" fill="#0c1f21" /><ellipse cx="1341" cy="485" rx="46" ry="28" fill="#0c1f21" /><ellipse cx="1370" cy="491" rx="43" ry="25" fill="#0c1f21" /><ellipse cx="1400" cy="511" rx="40" ry="23" fill="#0c1f21" /><use href="#loading-hung" transform="translate(1178 530) scale(0.300)" /><use href="#loading-hung" transform="translate(1364 548) scale(0.333)" /></g></svg>
+            <svg viewBox="0 460 1536 303" preserveAspectRatio="none"><path d="M0 652C300 618 560 640 820 640S1300 622 1536 650V763H0Z" fill="#0b1c1d" /></svg>
           </svg>
+          <svg class="loading-land loading-lit"><svg viewBox="0 460 100 303" preserveAspectRatio="xMinYMax meet"><g class="loading-left"><use href="#loading-glowing" transform="translate(299 556) scale(0.317)" /></g></svg><svg viewBox="718 460 100 303" preserveAspectRatio="xMidYMax meet"><g class="loading-middle"><use href="#loading-glowing" transform="translate(1052 560) scale(0.158)" /></g></svg></svg>
+          <svg class="loading-land loading-lit"><svg viewBox="1436 460 100 303" preserveAspectRatio="xMaxYMax meet"><g class="loading-right"><use href="#loading-glowing" transform="translate(1178 530) scale(0.300)" /></g></svg></svg>
+          <svg class="loading-land loading-lit"><svg viewBox="718 460 100 303" preserveAspectRatio="xMidYMax meet"><g class="loading-middle"><use href="#loading-glowing" transform="translate(496 560) scale(0.150)" /></g></svg><svg viewBox="1436 460 100 303" preserveAspectRatio="xMaxYMax meet"><g class="loading-right"><use href="#loading-glowing" transform="translate(1364 548) scale(0.333)" /></g></svg></svg>
+          <svg class="loading-land loading-lit"><svg viewBox="0 460 100 303" preserveAspectRatio="xMinYMax meet"><g class="loading-left"><use href="#loading-glowing" transform="translate(151 540) scale(0.283)" /></g></svg><svg viewBox="718 460 100 303" preserveAspectRatio="xMidYMax meet"><g class="loading-middle"><use href="#loading-glowing" transform="translate(858 562) scale(0.133)" /></g></svg></svg>
+      </div>
+      <div class="loading" role="status">
+        <span class="loading-lantern" aria-hidden="true">
+          <svg><use href="#loading-unlit" /></svg>
+          <span class="loading-glow"><svg><use href="#loading-flame" /></svg></span>
         </span>
-        <span class="loading-label">Loading…</span>
+        <span class="loading-label" id="loading-text">Loading</span>
       </div>
     </div>
     <noscript>

@@ -37,9 +37,12 @@ function AdaptiveResolution({ start, backdrop }: { start: number; backdrop: bool
 }
 
 /** Says once that the park is on screen. The first frame builds everything, so it is the slow one. */
-function FirstPicture({ onDrawn }: { onDrawn: () => void }) {
+function FirstPicture({ ready, onDrawn }: { ready: { current: boolean }; onDrawn: () => void }) {
   const frames = useRef(0);
+  const since = useRef(performance.now());
   useFrame(() => {
+    // The visitor's character comes in its own file. On a very slow line, the park opens without it.
+    if (!ready.current && performance.now() - since.current < 6000) return;
     // This runs before each frame is drawn: on the third, two are done.
     frames.current += 1;
     if (frames.current === 3) onDrawn();
@@ -84,6 +87,7 @@ export default function ParkScene(props: ParkSceneProps) {
   const { layout, lanterns, controller, character, quality, reducedMotion, coarse, selected, flare, paused, backdrop, focusSlug, label, onSelect, backs, onDrawn } = props;
   const nav = useMemo(() => new NavGrid(layout), [layout]);
   const initialCamera = thirdPersonCamera(controller.player);
+  const characterReady = useRef(false);
 
   return (
     <div className="park-canvas" role="region" aria-label={label}>
@@ -102,7 +106,7 @@ export default function ParkScene(props: ParkSceneProps) {
       >
         {/* First: changing the resolution resets the camera's lens, which Player then sets for the frame. */}
         <AdaptiveResolution start={quality.dpr} backdrop={backdrop} />
-        <FirstPicture onDrawn={onDrawn} />
+        <FirstPicture ready={characterReady} onDrawn={onDrawn} />
         {backdrop && <BackdropFrames />}
         <World layout={layout} lanterns={lanterns} controller={controller} reducedMotion={reducedMotion} />
         <Lanterns lanterns={lanterns} layout={layout} selected={selected} flare={flare} controller={controller} backs={backs} sheetSize={quality.tier === 'high' ? 2048 : 1024} reducedMotion={reducedMotion} />
@@ -119,7 +123,7 @@ export default function ParkScene(props: ParkSceneProps) {
           onSelect={onSelect}
         />
         {/* After Player, so the character is drawn where it is now, not a frame behind the camera. */}
-        <Avatar controller={controller} character={character} reducedMotion={reducedMotion} />
+        <Avatar controller={controller} character={character} reducedMotion={reducedMotion} onReady={() => { characterReady.current = true; }} />
       </Canvas>
     </div>
   );

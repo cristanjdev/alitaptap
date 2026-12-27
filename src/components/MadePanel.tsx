@@ -79,7 +79,7 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
 
   const place = placeName(memorial.place);
   const petKind = memorial.breed?.trim() || t(`species.${memorial.species}`);
-  const years = lifeYears(memorial);
+  const years = lifeYears(memorial, lang);
   const cardLine = shareCardBio({ kind: petKind, place, years });
   const usablePhotoUrl = memorial.photo?.large && !memorial.photo.sensitive ? memorial.photo.large : null;
   const fallbackPortrait = portraitUrl(memorial.species, slug);
@@ -285,7 +285,7 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
             </button>
           </div>
         </div>
-        <p className="made-panel-copy">{pending ? t('made.bodyPending') : t('made.body', { name })}</p>
+        <p className="made-panel-copy">{pending ? t(memorial.visibility === 'public' ? 'made.bodyPendingTree' : 'made.bodyPending', { name }) : t('made.body', { name })}</p>
         {made?.photo === 'pending' && <p className="muted made-panel-note">{t('made.photoPending')}</p>}
       </section>
     );
@@ -379,7 +379,7 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
             <dt>{park ? t('made.details.lanternSpot') : t('made.details.visibility')}</dt>
             <dd>
               {park && memorial.lantern ? (
-                <Link className="made-stage-detail-link" to={parkPath(memorial.lantern.place, lang, slug)}>
+                <Link className="made-stage-detail-link" to={parkPath(memorial.lantern.place, lang, slug)} state={{ visit: true }}>
                   {park}
                 </Link>
               ) : (

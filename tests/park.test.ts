@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { GROVE_SIZE } from '../shared/types.ts';
+import { GROVE_SIZE, LANTERN_TREES } from '../shared/types.ts';
+import { aloneOnTree, grow, GROW_SECONDS, isLit, lanternSize, treeGlow, treeSize, type Growth } from '../src/park/growing.ts';
 import { ATLAS_SIZE, atlasCapacity, tileRects, toUv } from '../src/park/atlas.ts';
 import { CHARACTER_MODELS, normalizeModelTransform } from '../src/park/character-loader.ts';
 import { CHARACTERS } from '../src/park/characters.ts';
@@ -23,16 +24,16 @@ import {
   benchAtPoint,
   benchSeat,
   buildLayout,
+  treesOf,
   isWalkable,
-  LANTERN_TREES,
   nearestBench,
   pointInPolygon,
   standingSpot,
 } from '../src/park/layout.ts';
 import {
+  ASIDE,
   closeupDistance,
   closeupLens,
-  closeupOffsetY,
   closeupPose,
   flightShot,
   LANTERN_SCALE,
@@ -56,12 +57,12 @@ describe('park layout', () => {
     expect(layout.spots).toHaveLength(GROVE_SIZE);
     expect(layout.trees.filter((t) => t.lanterns)).toHaveLength(LANTERN_TREES);
     for (let slot = 0; slot < GROVE_SIZE; slot++) expect(layout.spots[slot]!.tree).toBe(slot % LANTERN_TREES);
-    const firstFifty = new Set(layout.spots.slice(0, LANTERN_TREES).map((s) => s.tree));
+    const firstFifty = new Set(layout.spots.slice(0, LANTERN_TREES).map((s) => s!.tree));
     expect(firstFifty.size).toBe(LANTERN_TREES);
   });
 
   it('keeps every lantern over the island and apart from its neighbours', () => {
-    for (const spot of layout.spots) expect(pointInPolygon(spot, layout.coast)).toBe(true);
+    for (const spot of layout.spots) expect(pointInPolygon(spot!, layout.coast)).toBe(true);
     for (let i = 0; i < layout.spots.length; i++) {
       for (let j = i + 1; j < layout.spots.length; j++) {
         const a = layout.spots[i]!;
@@ -97,6 +98,86 @@ describe('park layout', () => {
       expect(benchAtPoint(layout, s1)).toEqual({ bench: i, seat: 1 });
       expect(nearestBench(layout, s0.approach)?.bench).toBe(i);
     }
+  });
+});
+
+describe('growing groves', () => {
+  it('grows a tree for each of the first 50 pets, and none for the next 100', () => {
+    const count = (pets: number) => buildLayout('mindanao', 0, [...Array(pets).keys()]).trees.filter((t) => t.lanterns).length;
+    expect([0, 1, 7, 50, 51, 150].map(count)).toEqual([0, 1, 7, 50, 50, 50]);
+    expect(treesOf([{ slot: 0 }, { slot: 50 }, { slot: 3 }])).toBe(2);
+    expect(buildLayout('mindanao', 0, []).trees.length).toBeGreaterThanOrEqual(8);
+  });
+
+  it('moves no tree and no lantern when another tree grows', () => {
+    const before = buildLayout('luzon', 2, [0, 9, 61]);
+    const after = buildLayout('luzon', 2, [0, 9, 61, 4]);
+    const whole = buildLayout('luzon', 2);
+    for (const slot of [0, 9, 61]) {
+      const [a, b, c] = [before, after, whole].map((l) => {
+        const { tree, ...at } = l.spots[slot]!;
+        return { ...at, tree: l.trees[tree] };
+      });
+      expect(b).toEqual(a);
+      expect(c).toEqual(a);
+    }
+    expect(before.spots[4]).toBeNull();
+    expect(after.spots[4]).not.toBeNull();
+    // Nothing to bump into where no tree stands yet.
+    expect(isWalkable(before, whole.trees[4]!)).toBe(true);
+    expect(isWalkable(after, whole.trees[4]!)).toBe(false);
+  });
+
+  it('gives each grove a shore and trees of its own, all on the island and in reach', () => {
+    const first = buildLayout('visayas');
+    for (const place of ['visayas', 'luzon', 'elsewhere', 'cebu']) {
+      for (const grove of [1, 2, 7, 30]) {
+        const layout = buildLayout(place, grove);
+        expect(layout.coast).not.toEqual(first.coast);
+        const nav = new NavGrid(layout);
+        // Nothing stands between the visitor and the camera behind them when they arrive.
+        const { x, z } = layout.spawn;
+        expect(nav.clearLine(layout.spawn, { x: x * 1.4, z: z * 1.4 }), `${place} ${grove}`).toBe(true);
+        layout.spots.forEach((spot, slot) => {
+          expect(pointInPolygon(spot!, layout.coast)).toBe(true);
+          expect(nav.findPath(layout.spawn, standingSpot(layout, slot)), `${place} ${grove}, slot ${slot}`).not.toBeNull();
+        });
+      }
+    }
+  }, 60_000);
+
+  it('grows the tree, then brings the lantern out, then lights it once', () => {
+    let lit = 0;
+    const growth: Growth = { slug: 'bantay', grows: true, age: -1, onLit: () => lit++ };
+    // Waiting for the park to be on screen.
+    expect(grow(growth, 0.05)).toBe(false);
+    expect(growth.age).toBe(-1);
+    growth.age = 0;
+    let last = { tall: 0, wide: 0, lantern: 0 };
+    for (let t = 0; t < 8; t += 1 / 60) {
+      const now = { ...treeSize(growth), lantern: lanternSize(growth) };
+      for (const key of ['tall', 'wide', 'lantern'] as const) {
+        expect(now[key]).toBeGreaterThanOrEqual(last[key]);
+        expect(now[key] - last[key]).toBeLessThan(0.05);
+      }
+      if (now.lantern > 0) expect(now.tall).toBeGreaterThan(0.9);
+      // The tree stays dark until its lantern is lit.
+      if (isLit(growth)) expect(now.lantern).toBe(1);
+      else expect(treeGlow(growth)).toBe(0);
+      last = now;
+      grow(growth, 1 / 60);
+    }
+    expect(last).toEqual({ tall: 1, wide: 1, lantern: 1 });
+    expect(treeGlow(growth)).toBe(1);
+    expect(lit).toBe(1);
+    expect(growth.age).toBeGreaterThan(GROW_SECONDS);
+  });
+
+  it('knows whether the tree is there already for another pet', () => {
+    const pets = [{ slug: 'bantay', slot: 3 }, { slug: 'mingming', slot: 4 }, { slug: 'tisoy', slot: 53 }];
+    expect(aloneOnTree('mingming', pets)).toBe(true);
+    expect(aloneOnTree('tisoy', pets)).toBe(false);
+    expect(aloneOnTree('nobody', pets)).toBe(false);
   });
 });
 
@@ -240,11 +321,10 @@ describe('flying to a lantern', () => {
     for (const [width, height, header] of [[1536, 695, 64], [390, 760, 56], [844, 390, 56], [820, 1180, 64]] as const) {
       const view = { left: 0, top: 0, width, height };
       const canvas = { left: 0, top: header, width, height: height - header };
-      const insets = { top: 118, bottom: 84 };
+      const insets = { top: 118, bottom: 84, aside: width === 1536 ? width * ASIDE : 0 };
       const pose = closeupPose(closeupDistance(width, height, insets));
-      const offsetY = closeupOffsetY(insets);
-      const closeup = closeupLens(view, view, offsetY);
-      const park = closeupLens(view, canvas, offsetY);
+      const closeup = closeupLens(view, view, insets);
+      const park = closeupLens(view, canvas, insets);
       for (const slot of [0, 17, 77]) {
         const spot = layout.spots[slot]!;
         const facing = 0.4 + slot;
@@ -263,6 +343,20 @@ describe('flying to a lantern', () => {
       }
     }
     expect(LANTERN_SCALE).toBeGreaterThan(0);
+  });
+
+  it('hangs beside the words on a wide screen, whole and at the same size', () => {
+    for (const [width, height] of [[1180, 700], [1280, 720], [1536, 695], [1920, 950], [2560, 1080]] as const) {
+      const view = { left: 0, top: 0, width, height };
+      const middle = { top: 50, bottom: 84, aside: 0 };
+      const beside = { ...middle, aside: width * ASIDE };
+      const pose = closeupPose(closeupDistance(width, height, beside));
+      const lens = closeupLens(view, view, beside);
+      const [centre] = onPage([0, 0, 0], pose, lens, view);
+      expect(centre).toBeCloseTo(width / 2 + width * ASIDE, 6);
+      expect(onPage([1.25, -0.9, 0], pose, lens, view)[0]).toBeLessThan(width);
+      expect(closeupDistance(width, height, beside)).toBeCloseTo(closeupDistance(width, height, middle), 6);
+    }
   });
 
   it('starts from the walking view and goes round the tree, not through it', () => {
@@ -285,7 +379,8 @@ describe('flying to a lantern', () => {
     const lens = plainLens(62, { left: 0, top: 64, width: 1000, height: 600 });
     const start = { x: spawn.x, z: spawn.z + 5 };
     const from = shotOf({ position: [start.x, 2.6, start.z], target: [0, 1.5, 0] }, lens);
-    for (const spot of spots.slice(0, 20)) {
+    for (const hung of spots.slice(0, 20)) {
+      const spot = hung!;
       const tree = trees[spot.tree]!;
       const facing = Math.atan2(spot.x - tree.x, spot.z - tree.z);
       const end = { x: spot.x + Math.sin(facing) * 2.3, z: spot.z + Math.cos(facing) * 2.3 };

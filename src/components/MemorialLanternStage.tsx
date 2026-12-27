@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import type { Favourite } from '../../shared/types.ts';
 import { dropCloseup, openCloseup, type CloseupHolder, type CloseupPet } from '../park/closeup.ts';
-import { CLOSEUP_PITCH, CLOSEUP_YAW } from '../park/lantern-flight.ts';
+import { CLOSEUP_PITCH, CLOSEUP_YAW, glide, NEARING, type Glide, type Insets } from '../park/lantern-flight.ts';
 import type { LanternBack } from '../park/lantern-words.ts';
 import type { Quality } from '../park/quality.ts';
-import { createRisingBellScene, type RisingBellSceneController } from '../park/rising-bell-scene.ts';
+import { createRisingBellScene, type Aim, type DoorWish, type RisingBellSceneController } from '../park/rising-bell-scene.ts';
 
 const MIN_ZOOM = 0.48;
 const MAX_ZOOM = 1.85;
@@ -17,8 +18,18 @@ const CHANGE_SECONDS = 0.8;
 const HALF_TURN = Math.PI;
 /** A step closer while the words are in front, to read them. */
 const READING_ZOOM = 1.3;
+/** From here the lantern reaches over what stands beside it. It has to go back a little further to leave. */
+const NEAR_ZOOM = 1.15;
+const FAR_ZOOM = 1.09;
 /** Edge-on to the camera: neither the photo nor the words can be seen. */
 const EDGE_ON = CLOSEUP_YAW + Math.PI / 2;
+/** The door opens once the photo is this nearly in front. */
+const FACING = 0.4;
+/** A press that moved less than this (px), and was shorter than this (ms), is a tap. */
+const TAP_MOVE = 7;
+const TAP_MS = 600;
+/** Resting on the lantern this long unlatches the door a little. */
+const AJAR_AFTER = 0.14;
 /** Longest wait for the photo and shaders before drawing without them. */
 const READY_LIMIT = 900;
 
@@ -42,6 +53,15 @@ export interface MemorialLanternStageProps {
   favouriteAt: number;
   lightsCount: number;
   sampaguitaCount: number;
+  /** How many favourite things are inside, and what they are. */
+  favouriteCount?: number;
+  favouriteThing?: Favourite | null;
+  /** Whether the lantern's door is open. Left out, it has no door that opens. */
+  open?: boolean;
+  /** The lantern was pressed, to open or close it. */
+  onOpen?: (open: boolean) => void;
+  openLabel?: string;
+  closeLabel?: string;
   ariaLabel: string;
   replayLabel: string;
   turnLabel: string;
@@ -65,9 +85,11 @@ export interface MemorialLanternStageProps {
   /** Goes up by one for each half turn, between the photo and the words. */
   turnSignal?: number;
   zoomCommand?: { dir: -1 | 0 | 1; at: number } | null;
-  safeInsets?: { top: number; bottom: number };
+  safeInsets?: Insets;
   onFallback: () => void;
   onShowPhoto: () => void;
+  /** The lantern has come so near that it reaches past its usual place, or has gone back. */
+  onNear?: (near: boolean) => void;
 }
 
 export default function MemorialLanternStage({
@@ -85,6 +107,12 @@ export default function MemorialLanternStage({
   favouriteAt,
   lightsCount,
   sampaguitaCount,
+  favouriteCount = 0,
+  favouriteThing = null,
+  open,
+  onOpen,
+  openLabel = '',
+  closeLabel = '',
   ariaLabel,
   replayLabel,
   turnLabel,
@@ -105,9 +133,11 @@ export default function MemorialLanternStage({
   safeInsets,
   onFallback,
   onShowPhoto,
+  onNear,
 }: MemorialLanternStageProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wordRef = useRef<HTMLButtonElement>(null);
   const [hasDragged, setHasDragged] = useState(false);
 
   // Imperative bridge so React buttons and offering triggers smoothly drive the Three.js loop
@@ -119,7 +149,8 @@ export default function MemorialLanternStage({
     burst: (kind: 'firefly' | 'sampaguita' | 'favourite') => void;
     leave: () => void;
     setPet: (pet: CloseupPet) => void;
-    setSafeInsets: (insets: { top: number; bottom: number } | undefined) => void;
+    setSafeInsets: (insets: Insets | undefined) => void;
+    faceFront: () => void;
   } | null>(null);
 
   const reducedMotionRef = useRef(reducedMotion);
@@ -136,6 +167,12 @@ export default function MemorialLanternStage({
 
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
+  const onNearRef = useRef(onNear);
+  onNearRef.current = onNear;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
 
   // Made anew by the page each time it draws; a new one only counts when something in it changed.
   const backText = JSON.stringify(givenBack);
@@ -150,7 +187,7 @@ export default function MemorialLanternStage({
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
-    const pet: CloseupPet = { key: petKey, photoUrl, fallback: fallbackPortraitUrl, name, subtitle, back, lights: lightsCount, sampaguita: sampaguitaCount };
+    const pet: CloseupPet = { key: petKey, photoUrl, fallback: fallbackPortraitUrl, name, subtitle, back, lights: lightsCount, sampaguita: sampaguitaCount, favourite: favouriteCount, thing: favouriteThing };
 
     let canvas: HTMLCanvasElement;
     let controller: RisingBellSceneController;
@@ -163,6 +200,7 @@ export default function MemorialLanternStage({
         controller.updatePlaque(pet.name, pet.subtitle);
         controller.updateBack(pet.back);
         controller.setOfferings(pet.lights, pet.sampaguita);
+        controller.setGifts(pet.lights, pet.sampaguita, pet.favourite, pet.thing);
         // Straight to these controls' heights, not gliding from the last lantern's.
         controller.setSafeInsets(undefined);
         controller.setSafeInsets(safeInsetsRef.current);
@@ -241,10 +279,21 @@ export default function MemorialLanternStage({
       if (pet.name !== shown.name || pet.subtitle !== shown.subtitle) controller.updatePlaque(pet.name, pet.subtitle);
       if (pet.back !== shown.back) controller.updateBack(pet.back);
       if (pet.lights !== shown.lights || pet.sampaguita !== shown.sampaguita) controller.setOfferings(pet.lights, pet.sampaguita);
+      controller.setGifts(pet.lights, pet.sampaguita, pet.favourite, pet.thing);
       shown = pet;
     };
-    let zoom = 1;
+    const zoom: Glide = { at: 1, speed: 0 };
     let targetZoom = 1;
+    let near = false;
+    /** Turn to the words as soon as the door has closed. */
+    let turnAfter = false;
+    let leavingNow = false;
+    /** Where a mouse rests on the lantern, what it is on, and for how long. */
+    let pointer: { x: number; y: number } | null = null;
+    let aim: Aim = null;
+    let aimed = 0;
+    let press: { x: number; y: number; at: number; moved: boolean } | null = null;
+    let toggledAt = 0;
     const comeToRest = (at: number) => {
       const wasWords = Math.round(restSpin / HALF_TURN) % 2 !== 0;
       restSpin = at;
@@ -259,11 +308,22 @@ export default function MemorialLanternStage({
         targetWake = next ? 1 : 0;
         if (reducedMotionRef.current) wake = targetWake;
       },
+      faceFront() {
+        if (!change) comeToRest(nearestFront(spin));
+      },
       turnOver() {
         if (change) return;
+        if (openRef.current) {
+          // It closes first, then turns.
+          turnAfter = true;
+          onOpenRef.current?.(false);
+          return;
+        }
         comeToRest(nearestFace(restSpin) + HALF_TURN);
       },
       leave() {
+        leavingNow = true;
+        turnAfter = false;
         stopWakeTimer();
         targetWake = 0;
         dragging = false;
@@ -296,7 +356,7 @@ export default function MemorialLanternStage({
         if (dir === 0) targetZoom = 1;
         else if (dir > 0) targetZoom = clampZoom(targetZoom * ZOOM_STEP);
         else targetZoom = clampZoom(targetZoom / ZOOM_STEP);
-        if (reducedMotionRef.current) zoom = targetZoom;
+        if (reducedMotionRef.current) Object.assign(zoom, { at: targetZoom, speed: 0 });
       },
       burst: (kind) => controller.spawnBurst(kind, reducedMotionRef.current),
       setSafeInsets: (insets) => controller.setSafeInsets(insets),
@@ -318,6 +378,7 @@ export default function MemorialLanternStage({
 
     const onPointerDown = (e: PointerEvent) => {
       if ((e.target as HTMLElement | null)?.closest('button')) return;
+      press = pointers.size === 0 && e.button === 0 ? { x: e.clientX, y: e.clientY, at: e.timeStamp, moved: false } : null;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       dragging = true;
       dragged = 0;
@@ -325,7 +386,27 @@ export default function MemorialLanternStage({
       pinchDistance = currentPinchDistance();
     };
 
+    const pointAt = (e: PointerEvent) => {
+      const box = wrap.getBoundingClientRect();
+      return { x: e.clientX - box.left, y: e.clientY - box.top };
+    };
+    const onPointerLeave = () => {
+      pointer = null;
+    };
+    /** A tap opens the lantern, or closes it. */
+    const onTap = (e: PointerEvent) => {
+      if (openRef.current === undefined || leavingNow || change || e.timeStamp - toggledAt < 380) return;
+      const { x, y } = pointAt(e);
+      if (!controller.aimAt(x, y)) return;
+      // The words are in front: the photo first.
+      if (!openRef.current && Math.round(restSpin / HALF_TURN) % 2 !== 0) return;
+      toggledAt = e.timeStamp;
+      onOpenRef.current?.(!openRef.current);
+    };
+
     const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') pointer = pointAt(e);
+      if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > TAP_MOVE) press.moved = true;
       const prev = pointers.get(e.pointerId);
       if (!prev) return;
       const dx = e.clientX - prev.x;
@@ -353,9 +434,12 @@ export default function MemorialLanternStage({
       pointers.delete(e.pointerId);
       if (pointers.size === 0) {
         dragging = false;
-        // On to whichever side it is swinging to.
-        if (!change) comeToRest(nearestFace(spin + dragged + spinSpeed * 0.28));
+        // On to whichever side it is swinging to; open, always back to the front.
+        const to = spin + dragged + spinSpeed * 0.28;
+        if (!change) comeToRest(openRef.current ? nearestFront(to) : nearestFace(to));
+        if (press && !press.moved && e.type === 'pointerup' && e.timeStamp - press.at < TAP_MS) onTap(e);
       }
+      press = null;
       try {
         wrap.releasePointerCapture(e.pointerId);
       } catch {
@@ -383,6 +467,7 @@ export default function MemorialLanternStage({
     wrap.addEventListener('pointermove', onPointerMove);
     wrap.addEventListener('pointerup', onPointerUp);
     wrap.addEventListener('pointercancel', onPointerUp);
+    wrap.addEventListener('pointerleave', onPointerLeave);
     wrap.addEventListener('wheel', onWheel, { passive: false });
     wrap.addEventListener('dblclick', onDoubleClick);
 
@@ -434,7 +519,17 @@ export default function MemorialLanternStage({
       const toWake = targetWake - wake;
       wake += calm ? toWake : Math.max(-dt / SLEEP_SECONDS, Math.min(dt / WAKE_SECONDS, toWake));
 
-      if (change) {
+      // The door shuts before the lantern turns away or sinks back into the park.
+      const share = controller.doorShare();
+      if (turnAfter && !openRef.current && share < 0.02) {
+        turnAfter = false;
+        comeToRest(nearestFace(restSpin) + HALF_TURN);
+      }
+      if (change && change.age === 0 && share > 0.03) {
+        dragged = 0;
+        spinSpeed = 0;
+        change.from = spin;
+      } else if (change) {
         change.age += dt / CHANGE_SECONDS;
         dragged = 0;
         spinSpeed = 0;
@@ -470,18 +565,44 @@ export default function MemorialLanternStage({
       }
 
       orbitPitch += (targetPitch - orbitPitch) * Math.min(1, dt * 7);
-      zoom += calm ? targetZoom - zoom : (targetZoom - zoom) * Math.min(1, dt * 8);
+      if (near !== targetZoom > (near ? FAR_ZOOM : NEAR_ZOOM)) {
+        near = !near;
+        onNearRef.current?.(near);
+      }
+      if (calm) Object.assign(zoom, { at: targetZoom, speed: 0 });
+      else glide(zoom, targetZoom, NEARING, dt);
+
+      const inFront = Math.abs(spin - nearestFront(spin)) < FACING;
+      let door: DoorWish = 'shut';
+      if (openRef.current !== undefined) {
+        aim = pointer && !leavingNow && !change ? controller.aimAt(pointer.x, pointer.y) : null;
+        aimed = aim && !dragging ? aimed + dt : 0;
+        if (leavingNow || change) door = 'shut';
+        else if (openRef.current) door = inFront || share > 0.1 ? 'open' : 'shut';
+        else if (aimed > AJAR_AFTER && inFront && wake > 0.6) door = 'ajar';
+        const cursor = aim && (openRef.current || inFront) ? 'pointer' : '';
+        if (wrap.style.cursor !== cursor) wrap.style.cursor = cursor;
+      }
 
       controller.renderFrame({
+        door,
+        hurry: leavingNow || change !== null,
         wake,
         spin,
         time,
         dt,
         orbitYaw: CLOSEUP_YAW,
         orbitPitch,
-        zoom,
+        zoom: zoom.at,
         calm,
       });
+      const spot = openRef.current === undefined ? null : controller.wordSpot();
+      if (spot && wordRef.current) {
+        wordRef.current.style.transform = `translate(${spot[0].toFixed(1)}px, ${spot[1].toFixed(1)}px) translate(-50%, 0)`;
+        // Not over what is inside, while that is looked at.
+        const shows = aimed > AJAR_AFTER && (openRef.current ? aim !== 'inside' : inFront && wake > 0.6);
+        wordRef.current.classList.toggle('shown', shows);
+      }
       // The second frame is on screen by the time a third would start.
       if (drawn < 2 && ++drawn === 2) requestAnimationFrame(() => live && onReadyRef.current?.());
     };
@@ -491,6 +612,7 @@ export default function MemorialLanternStage({
     return () => {
       live = false;
       controlsRef.current = null;
+      if (near) onNearRef.current?.(false);
       stopWakeTimer();
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
@@ -500,6 +622,7 @@ export default function MemorialLanternStage({
       wrap.removeEventListener('pointermove', onPointerMove);
       wrap.removeEventListener('pointerup', onPointerUp);
       wrap.removeEventListener('pointercancel', onPointerUp);
+      wrap.removeEventListener('pointerleave', onPointerLeave);
       wrap.removeEventListener('wheel', onWheel);
       wrap.removeEventListener('dblclick', onDoubleClick);
       if (shared) canvas.remove();
@@ -541,8 +664,15 @@ export default function MemorialLanternStage({
       back,
       lights: lightsCount,
       sampaguita: sampaguitaCount,
+      favourite: favouriteCount,
+      thing: favouriteThing,
     });
-  }, [petKey, photoUrl, fallbackPortraitUrl, name, subtitle, back, lightsCount, sampaguitaCount]);
+  }, [petKey, photoUrl, fallbackPortraitUrl, name, subtitle, back, lightsCount, sampaguitaCount, favouriteCount, favouriteThing]);
+
+  // To the photo first, if the words are in front
+  useEffect(() => {
+    if (open) controlsRef.current?.faceFront();
+  }, [open]);
 
   useEffect(() => {
     if (leaving) controlsRef.current?.leave();
@@ -572,6 +702,11 @@ export default function MemorialLanternStage({
   return (
     <div ref={wrapRef} className="lantern-stage" role="region" aria-label={ariaLabel}>
       {shared ? null : <canvas ref={canvasRef} className="lantern-stage-canvas" />}
+      {open !== undefined && (
+        <button ref={wordRef} type="button" className="lantern-stage-word" aria-expanded={open} onClick={() => onOpen?.(!open)}>
+          {open ? closeLabel : openLabel}
+        </button>
+      )}
       {!hideControls && (
         <>
           <div className="lantern-stage-controls">

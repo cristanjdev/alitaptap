@@ -1,19 +1,21 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useCallback, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { datesOn, manilaDay } from '../../shared/dates.ts';
 import { memorialPath, parkPath, withLang } from '../../shared/paths.ts';
-import { getPlace, isParkCode, parkName, placeName } from '../../shared/places.ts';
-import type { Grove, Lantern, Memorial, OfferingKind, ParkSummary } from '../../shared/types.ts';
+import { isParkCode, isSpecialPark, parkName, placeName } from '../../shared/places.ts';
+import type { Grove, Lantern, MadeMemorial, Memorial, OfferingKind, ParkSummary } from '../../shared/types.ts';
 import { ApiError, api, errorKey } from '../api.ts';
-import { CharacterBadge, CharacterPicker } from '../components/CharacterPicker.tsx';
+import { CharacterBadge, CharacterPicker, preloadPicker } from '../components/CharacterPicker.tsx';
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { PageLoading } from '../components/Loading.tsx';
 import { ParkLanternFullView } from '../components/ParkLanternFullView.tsx';
+import { ParkKeys, ParkSheet, ParkSign } from '../components/ParkSign.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { SelectPicker } from '../components/SelectPicker.tsx';
 import { useT } from '../i18n.ts';
+import { useSignedIn } from '../lib/account.ts';
 import { lifeYears } from '../lib/format.ts';
 import { lanternBack } from '../lib/lantern-back.ts';
 import { useAsync, useCoarsePointer, useNarrow, usePresence, useReducedMotion, useTitle } from '../lib/hooks.ts';
@@ -21,11 +23,12 @@ import { portraitUrl } from '../lib/portrait.ts';
 import { readCharacter, saveCharacter, type CharacterId } from '../park/characters.ts';
 import type { CloseupHolder } from '../park/closeup.ts';
 import { createController, type ParkController } from '../park/controller.ts';
+import { aloneOnTree } from '../park/growing.ts';
 import { Joystick } from '../park/Joystick.tsx';
 import { plainBack } from '../park/lantern-words.ts';
-import { buildLayout, nearestBench, type ParkLayout, type Vec2 } from '../park/layout.ts';
+import { buildLayout, nearestBench, treesOf, type ParkLayout, type Vec2 } from '../park/layout.ts';
 import type { BackWriter, Flare } from '../park/Lanterns.tsx';
-import { ParkMap } from '../park/Minimap.tsx';
+import { HEART, ParkMap } from '../park/Minimap.tsx';
 import { detectQuality, type Quality } from '../park/quality.ts';
 
 /** three.js and the scene load only when someone actually walks in. */
@@ -34,32 +37,60 @@ const ParkScene = lazy(loadScene);
 /** If the first picture never comes (a broken graphics driver), show the buttons and the list anyway. */
 const DRAW_WAIT_MS = 10_000;
 
+/** How long the line about a new pet's tree stays before the share card comes. */
+const PLANTED_MS = 4600;
+
 interface ParkData {
   summary: ParkSummary;
   grove: Grove;
 }
 
+/** How the visitor got here: from saving a new memorial, or to see where a pet's tree is. */
+interface Arrival {
+  made?: MadeMemorial;
+  visit?: boolean;
+}
+
+/** A pet's lantern as its grove's list has it. */
+const lanternOf = (pet: Memorial, slot: number): Lantern => ({
+  slug: pet.slug,
+  name: pet.name,
+  species: pet.species,
+  slot,
+  photo: pet.photo && !pet.photo.sensitive && !pet.photo.pending ? pet.photo.small : null,
+  born: pet.born,
+  passed: pet.passed,
+  bornYear: pet.bornYear,
+  passedYear: pet.passedYear,
+});
+
 async function loadPark(
   asked: string,
   groveParam: string | null,
   lantern: string | null,
-  onSummary: (summary: ParkSummary) => void,
 ): Promise<ParkData> {
   const summary = await api.park(asked);
-  onSummary(summary);
   // An old province link while the island layout is on: the park it now belongs to.
   const place = summary.place;
-  let index = groveParam !== null && /^\d{1,4}$/.test(groveParam) ? Math.min(Number(groveParam), summary.groves - 1) : 0;
-  if (groveParam === null && lantern) {
-    // A link to one lantern: open the grove it hangs in.
-    try {
-      const memorial = await api.memorial(lantern);
-      if (memorial.lantern?.place === place) index = memorial.lantern.grove;
-    } catch {
-      // Not public any more: just open the park.
-    }
+  if (groveParam !== null && /^\d{1,4}$/.test(groveParam)) {
+    return { summary, grove: await api.grove(place, Math.min(Number(groveParam), summary.groves - 1)) };
   }
-  return { summary, grove: await api.grove(place, index) };
+  // A link to one lantern: open the grove it hangs in. Not public any more: just open the park.
+  const pet = lantern ? await api.memorial(lantern).catch(() => null) : null;
+  const at = pet?.lantern?.place === place ? pet.lantern : null;
+  if (pet && at) {
+    const grove = await api.grove(place, at.grove);
+    // Groves are kept for a minute, so one just made may not be in it yet.
+    const lanterns = grove.lanterns.some((l) => l.slug === pet.slug)
+      ? grove.lanterns
+      : [...grove.lanterns.filter((l) => l.slot !== at.slot), lanternOf(pet, at.slot)];
+    return { summary: { ...summary, groves: Math.max(summary.groves, at.grove + 1) }, grove: { ...grove, lanterns } };
+  }
+  // The newest grove, where the newest pets are; or the one before, if everyone left it.
+  let index = summary.groves - 1;
+  let grove = await api.grove(place, index);
+  while (grove.lanterns.length === 0 && index > 0) grove = await api.grove(place, --index);
+  return { summary, grove };
 }
 
 export default function ParkPage() {
@@ -102,22 +133,20 @@ function Park({ place, park }: { place: string; park: string }) {
   const groveParam = params.get('grove');
   const lanternParam = params.get('lantern');
   const view = params.get('view');
+  // Read once, then dropped from history, so that a reload doesn't repeat it.
+  const location = useLocation();
+  const [arrival] = useState(() => location.state as Arrival | null);
+  const { pathname, search } = location;
+  useEffect(() => {
+    if (arrival) navigate(pathname + search, { replace: true, state: null });
+    // Only on arriving.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const quality = useMemo(detectQuality, []);
-  // How many pets are here is known before their lanterns are, so it can be read while they load.
-  const [remembered, setRemembered] = useState(0);
   const data = useAsync(
-    () => loadPark(place, groveParam, lanternParam, (found) => setRemembered(found.place === place ? found.lanterns : 0)),
+    () => loadPark(place, groveParam, lanternParam),
     [place, groveParam, lanternParam],
   );
-  // Nothing for an empty park: "0 pets" would only be sad.
-  const note =
-    remembered === 0
-      ? undefined
-      : // "in Abroad" is not a sentence.
-        place === 'elsewhere' || getPlace(place)?.kind === 'special'
-        ? t('park.rememberedHere', { count: remembered })
-        : t('park.remembered', { count: remembered, park });
-
   useTitle(`${t('park.title', { park })} · Alitaptap`);
 
   const setView = (next: 'list' | '3d' | null) => {
@@ -143,12 +172,22 @@ function Park({ place, park }: { place: string; park: string }) {
     if (!showList) loadScene().catch(() => undefined);
   }, [showList]);
 
+  // Their memorial is saved whatever happens here: if the park can't show it, its page can.
+  const made = arrival?.made;
+  const toMemorial = useCallback(() => {
+    if (made) navigate(memorialPath(made.slug, lang), { state: { made } });
+  }, [made, navigate, lang]);
+  const failed = data.status !== 'loading' && data.status !== 'ready';
+  useEffect(() => {
+    if (made && (failed || showList)) toMemorial();
+  }, [made, failed, showList, toMemorial]);
+
   if (data.status !== 'ready') {
     const missing = data.error instanceof ApiError && data.error.status === 404;
     return (
       <main id="main" className="park-loading">
         {data.status === 'loading' ? (
-          <PageLoading label={t('park.loading')} note={note} />
+          <PageLoading label={t('park.loading')} />
         ) : (
           <div className="notice dark">
             <h1>{missing ? t('park.unknownPark') : t('errors.loadFailed')}</h1>
@@ -164,7 +203,7 @@ function Park({ place, park }: { place: string; park: string }) {
 
   const { summary, grove } = data.data!;
   if (summary.place !== place) {
-    return <Moved to={parkPath(summary.place, lang, lanternParam ?? undefined)} navigate={navigate} />;
+    return <Moved to={parkPath(summary.place, lang, lanternParam ?? undefined)} arrival={arrival} navigate={navigate} />;
   }
   const groveNav = summary.groves > 1 && (
     summary.groves <= GROVE_BUTTONS ? (
@@ -227,18 +266,29 @@ function Park({ place, park }: { place: string; park: string }) {
       quality={quality}
       focus={lanternParam}
       groves={groves}
-      note={note}
+      grove={grove.grove}
+      trees={parkTrees(summary, grove)}
+      visit={Boolean(arrival?.visit)}
+      planting={Boolean(made)}
+      onPlanted={toMemorial}
       onList={() => setView('list')}
     />
   );
 }
 
+/** Trees in the whole park, if it is known. */
+function parkTrees({ groves, trees }: ParkSummary, { lanterns }: Grove): number | null {
+  const here = treesOf(lanterns);
+  if (groves === 1) return here;
+  return trees === undefined ? null : Math.max(trees, here);
+}
+
 /** Sends an old link on to the park it lands in now, keeping the history clean. */
-function Moved({ to, navigate }: { to: string; navigate: ReturnType<typeof useNavigate> }) {
+function Moved({ to, arrival, navigate }: { to: string; arrival: Arrival | null; navigate: ReturnType<typeof useNavigate> }) {
   const { t } = useT();
   useEffect(() => {
-    navigate(to, { replace: true });
-  }, [to, navigate]);
+    navigate(to, { replace: true, state: arrival });
+  }, [to, arrival, navigate]);
   return (
     <main id="main" className="park-loading">
       <PageLoading label={t('park.loading')} />
@@ -261,6 +311,27 @@ function memorialFor(slug: string): Promise<Memorial> {
   return promise;
 }
 
+/** The signed-in visitor's own pets; nobody's when signed out. */
+function useMyPets(): ReadonlySet<string> {
+  const signedIn = useSignedIn();
+  const [mine, setMine] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (!signedIn) {
+      setMine(new Set());
+      return;
+    }
+    let live = true;
+    api.myMemorials().then(
+      (pets) => live && setMine(new Set(pets.filter((pet) => pet.role === 'owner').map((pet) => pet.slug))),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [signedIn]);
+  return mine;
+}
+
 function ParkWalk({
   place,
   park,
@@ -268,7 +339,11 @@ function ParkWalk({
   quality,
   focus,
   groves,
-  note,
+  grove,
+  trees,
+  visit,
+  planting,
+  onPlanted,
   onList,
 }: {
   place: string;
@@ -277,8 +352,13 @@ function ParkWalk({
   quality: Quality;
   focus: string | null;
   groves: React.ReactNode;
-  /** Read while the park is being drawn. */
-  note: string | undefined;
+  grove: number;
+  trees: number | null;
+  /** Stand at the tree of `focus`, without opening its lantern. */
+  visit: boolean;
+  /** The memorial of `focus` was just made: its tree grows and its lantern is lit. */
+  planting: boolean;
+  onPlanted: () => void;
   onList: () => void;
 }) {
   const { t, lang } = useT();
@@ -291,10 +371,22 @@ function ParkWalk({
   const reducedMotion = useReducedMotion();
   const coarse = useCoarsePointer();
   const narrow = useNarrow();
-  const layout = useMemo<ParkLayout>(() => buildLayout(place), [place]);
-  const controller = useMemo<ParkController>(() => createController(layout.spawn), [layout]);
-  const focusSlug = focus && lanterns.some((l) => l.slug === focus) ? focus : null;
-  const [selected, setSelected] = useState<string | null>(focusSlug);
+  const layout = useMemo<ParkLayout>(() => buildLayout(place, grove, lanterns.map((l) => l.slot)), [place, grove, lanterns]);
+  const focused = focus ? lanterns.find((l) => l.slug === focus) ?? null : null;
+  const focusSlug = focused?.slug ?? null;
+  const [stage, setStage] = useState<'growing' | 'lit' | null>(planting && focusSlug ? 'growing' : null);
+  const controller = useMemo<ParkController>(() => {
+    const made = createController(layout.spawn);
+    if (planting && focusSlug) {
+      made.growth = { slug: focusSlug, grows: aloneOnTree(focusSlug, lanterns), age: reducedMotion ? Infinity : -1, onLit: () => setStage('lit') };
+    }
+    return made;
+    // The park is built once for each visit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout]);
+  const [selected, setSelected] = useState<string | null>(visit || planting ? null : focusSlug);
+  const mine = useMyPets();
+  const treeLine = focused && t(isSpecialPark(place) ? 'park.treeHere' : 'park.treeIn', { name: focused.name, park });
   const [flare, setFlare] = useState<Flare | null>(null);
   const [sampaguitaBurst, setSampaguitaBurst] = useState<Flare | null>(null);
   const [favouriteBurst, setFavouriteBurst] = useState<Flare | null>(null);
@@ -310,9 +402,14 @@ function ParkWalk({
     }),
     [t, lang, park],
   );
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState(visit && treeLine ? treeLine : '');
   const [mapOpen, setMapOpen] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(false);
+  /** The sheet with the park's sign, on a phone. Elsewhere the sign always hangs there. */
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const panelOpen = narrow && sheetOpen;
+  /** The visitor has walked, so knows how. Pointing at the sign shows the keys again. */
+  const [walked, setWalked] = useState(false);
+  const [signPointed, setSignPointed] = useState(false);
   const [character, setCharacter] = useState<CharacterId>(() => readCharacter());
   const [charOpen, setCharOpen] = useState(false);
   const [, setTick] = useState(0);
@@ -323,7 +420,7 @@ function ParkWalk({
   const walk = useRef<{ slug: string; name: string; goal: Vec2 } | null>(null);
 
   const closePanel = () => {
-    setPanelOpen(false);
+    setSheetOpen(false);
     requestAnimationFrame(() => panelButton.current?.focus());
   };
 
@@ -332,6 +429,34 @@ function ParkWalk({
     saveCharacter(next);
     setNotice(t('park.characterChanged', { name: t(`park.characters.${next}.name`) }));
   };
+
+  useEffect(() => {
+    if (!planting) return;
+    if (!focusSlug) {
+      onPlanted();
+      return;
+    }
+    if (!drawn || stage !== 'growing') return;
+    const { growth } = controller;
+    const start = window.setTimeout(() => {
+      if (growth && growth.age < 0) growth.age = 0;
+      else setStage('lit');
+    }, 500);
+    // The scene never came, or stands still: don't keep them waiting for it.
+    const giveUp = window.setTimeout(onPlanted, 14_000);
+    return () => {
+      window.clearTimeout(start);
+      window.clearTimeout(giveUp);
+    };
+  }, [planting, focusSlug, drawn, stage, controller, onPlanted]);
+
+  // Then the share card comes, unless they'd rather look around: the button stays for that.
+  const [staying, setStaying] = useState(false);
+  useEffect(() => {
+    if (stage !== 'lit' || staying) return;
+    const timer = window.setTimeout(onPlanted, PLANTED_MS);
+    return () => window.clearTimeout(timer);
+  }, [stage, staying, onPlanted]);
 
   useEffect(() => {
     if (!mapOpen && !panelOpen && !charOpen && !selected) return;
@@ -346,7 +471,7 @@ function ParkWalk({
       } else if (selected) {
         setSelected(null);
       } else if (panelOpen) {
-        setPanelOpen(false);
+        setSheetOpen(false);
         requestAnimationFrame(() => panelButton.current?.focus());
       }
     };
@@ -363,6 +488,10 @@ function ParkWalk({
         setTick((n) => n + 1);
         const current = walk.current;
         const player = controller.player;
+        if (player.walking) {
+          setWalked(true);
+          setStaying(true);
+        }
         if (!current) {
           if (player.walking) setNotice('');
           return;
@@ -393,7 +522,12 @@ function ParkWalk({
   const selectedLantern = selected ? bySlug.get(selected) ?? null : null;
   const lastLanternRef = useRef<Lantern | null>(null);
   if (selectedLantern) lastLanternRef.current = selectedLantern;
-  const mapPresence = usePresence(mapOpen, 180);
+  // The opened map grows out of the small one and goes back into it.
+  const growFromSmall = useCallback((open: HTMLDivElement | null) => {
+    const large = open?.querySelector<HTMLElement>('.park-map');
+    if (large && mapButton.current) large.style.setProperty('--small', String(mapButton.current.offsetWidth / large.offsetWidth));
+  }, []);
+  const mapPresence = usePresence(mapOpen, 280);
   const charPresence = usePresence(charOpen && !mapOpen, 180);
   // The close-up stays until it has played its way out, and starts afresh each time it opens.
   const viewOpen = Boolean(selectedLantern && !mapOpen);
@@ -413,7 +547,7 @@ function ParkWalk({
       void import('../park/closeup.ts')
         .then(({ prepareCloseup }) =>
           live
-            ? prepareCloseup(closeup, { key: slug, name, subtitle: '', back: plainBack(name), lights: 0, sampaguita: 0, photoUrl: photo, fallback: portraitUrl(species, slug) }, quality)
+            ? prepareCloseup(closeup, { key: slug, name, subtitle: '', back: plainBack(name), lights: 0, sampaguita: 0, favourite: 0, thing: null, photoUrl: photo, fallback: portraitUrl(species, slug) }, quality)
             : undefined,
         )
         // No WebGL for a second scene: opening a lantern falls back to its photo.
@@ -456,18 +590,20 @@ function ParkWalk({
     };
   }, [seatedKey]);
   const nearby = lanterns
-    .filter((l) => l.slug !== selected && layout.spots[l.slot])
+    .filter((l) => layout.spots[l.slot])
     .map((l) => {
       const spot = layout.spots[l.slot]!;
       return { lantern: l, distance: Math.hypot(spot.x - player.x, spot.z - player.z) };
     })
     .sort((a, b) => a.distance - b.distance)
-    .slice(0, 3);
+    .slice(0, 3)
+    .map(({ lantern }) => lantern);
 
   const selectLantern = (slug: string | null) => {
+    if (stage) return;
     setSelected(slug);
     if (slug) {
-      setPanelOpen(false);
+      setSheetOpen(false);
       setCharOpen(false);
       setMapOpen(false);
       setNotice('');
@@ -485,7 +621,7 @@ function ParkWalk({
 
   const walkTo = (lantern: Lantern) => {
     setSelected(null);
-    setPanelOpen(false);
+    setSheetOpen(false);
     if (!controller.walkToLantern(lantern.slug)) return;
     const goal = controller.player.target;
     walk.current = goal ? { slug: lantern.slug, name: lantern.name, goal: { x: goal.x, z: goal.z } } : null;
@@ -527,13 +663,20 @@ function ParkWalk({
 
   const today = manilaDay();
   const todayKinds = details && details.slug === selected ? datesOn(details, today) : [];
-  const species = (l: Lantern) => t(`species.${l.species}`);
+  const sign = {
+    title: t('park.title', { park }),
+    empty: t('park.empty', { park }),
+    pets: nearby,
+    trees,
+    onWalk: walkTo,
+    onList,
+  };
 
   return (
     <>
       <main id="main" className="park">
-        <div className={charOpen ? 'park-view is-char-open' : 'park-view'}>
-          {!drawn && <PageLoading label={t('park.loading')} note={note} />}
+        <div className={charOpen ? 'park-view is-char-open' : 'park-view'} onPointerDown={stage && !staying ? () => setStaying(true) : undefined}>
+          {!drawn && <PageLoading label={t('park.loading')} />}
           <Suspense fallback={null}>
             <ParkScene
               layout={layout}
@@ -555,12 +698,12 @@ function ParkWalk({
             />
           </Suspense>
 
-          {!panelOpen && <h1 className="visually-hidden">{t('park.title', { park })}</h1>}
+          {narrow && !panelOpen && <h1 className="visually-hidden">{t('park.title', { park })}</h1>}
 
           <button
             ref={mapButton}
             type="button"
-            className="park-map-button"
+            className={mapPresence.present ? 'park-map-button is-open' : 'park-map-button'}
             aria-label={t('park.openMap')}
             aria-expanded={mapOpen}
             onClick={() => {
@@ -568,21 +711,32 @@ function ParkWalk({
               setMapOpen(true);
             }}
           >
-            <ParkMap layout={layout} lanterns={lanterns} controller={controller} selected={selected} size={narrow ? 80 : 128} interactive={false} />
+            <ParkMap layout={layout} lanterns={lanterns} controller={controller} selected={stage ? focusSlug : selected} mine={mine} size={narrow ? 96 : 160} interactive={false} />
           </button>
 
           {mapPresence.present && (
-            <div className="park-map-open" data-state={mapPresence.state} role="group" aria-label={t('park.mapHint')}>
+            <div ref={growFromSmall} className="park-map-open" data-state={mapPresence.state} role="group" aria-label={t('park.mapHint')}>
               <ParkMap
                 layout={layout}
                 lanterns={lanterns}
                 controller={controller}
                 selected={selected}
-                size={narrow ? 260 : 320}
+                mine={mine}
+                size={narrow ? 340 : 420}
                 interactive
                 onWalk={() => setMapOpen(false)}
               />
-              <p>{t('park.mapHint')}</p>
+              <p>
+                {t('park.mapHint')}
+                {lanterns.some((l) => mine.has(l.slug)) && (
+                  <span className="park-map-mine">
+                    <svg viewBox="-3.4 -3 6.8 6.4" width="13" height="13" aria-hidden="true">
+                      <path d={HEART} />
+                    </svg>
+                    {t('park.yourPets')}
+                  </span>
+                )}
+              </p>
               <button
                 type="button"
                 className="icon-button"
@@ -598,7 +752,7 @@ function ParkWalk({
             </div>
           )}
 
-          {coarse && !panelOpen && !selectedLantern && <Joystick controller={controller} label={t('park.joystick')} />}
+          {coarse && !panelOpen && !selectedLantern && !stage && <Joystick controller={controller} label={t('park.joystick')} />}
 
           {activeBench !== null && !mapOpen && (!narrow || (!panelOpen && !selectedLantern)) && (
             player.seated ? (
@@ -700,7 +854,18 @@ function ParkWalk({
             />
           )}
 
-          {!panelOpen && (!narrow || !selectedLantern) && (
+          {stage && (
+            <div className="park-planted" data-lit={stage === 'lit' || undefined} role="status" aria-live="polite">
+              {stage === 'lit' && (
+                <>
+                  <p>{treeLine}</p>
+                  <button type="button" className="btn btn-gold" onClick={onPlanted}>{t('park.continue')}</button>
+                </>
+              )}
+            </div>
+          )}
+
+          {!stage && !panelOpen && (!narrow || !selectedLantern) && (
             <div className="park-dock">
               {notice && !charOpen && (
                 <p className="park-toast" role="status" aria-live="polite">{notice}</p>
@@ -712,12 +877,12 @@ function ParkWalk({
                     type="button"
                     className="park-drawer-toggle"
                     aria-expanded={false}
-                    aria-controls="park-drawer"
+                    aria-controls="park-sheet"
                     aria-label={t('park.openPanel')}
                     onClick={() => {
                       setSelected(null);
                       setCharOpen(false);
-                      setPanelOpen(true);
+                      setSheetOpen(true);
                     }}
                   >
                     <GoldDot />
@@ -732,6 +897,8 @@ function ParkWalk({
                     aria-label={t('park.chooseCharacter')}
                     title={t('park.characters.' + character + '.name')}
                     aria-expanded={charOpen}
+                    onPointerEnter={preloadPicker}
+                    onFocus={preloadPicker}
                     onClick={() => {
                       setMapOpen(false);
                       setCharOpen((open) => !open);
@@ -749,132 +916,18 @@ function ParkWalk({
             </div>
           )}
 
-          <div className={panelOpen ? 'park-drawer-wrap open' : 'park-drawer-wrap'}>
-            <aside
-              id="park-drawer"
-              className="park-aside"
-              aria-label={t('park.aside')}
-              aria-hidden={!panelOpen}
-              inert={!panelOpen || undefined}
-            >
-              {narrow && (
-                <button
-                  type="button"
-                  className="park-sheet-handle"
-                  aria-label={t('park.closePanel')}
-                  onClick={closePanel}
-                >
-                  <span className="park-sheet-bar" aria-hidden="true" />
-                </button>
-              )}
-
-              <header className="park-drawer-head">
-                <button type="button" className="park-drawer-close" aria-label={t('park.closePanel')} onClick={closePanel}>
-                  <Icon name="close" size={18} />
-                </button>
-                <h1>{t('park.title', { park })}</h1>
-                {!narrow && <p>{t('park.intro')}</p>}
-                {coarse && <p className="park-title-hint">{t('park.touchHint')}</p>}
-              </header>
-
-              <div className="park-drawer-body">
-                {lanterns.length === 0 ? (
-                  <div className="park-select-prompt">
-                    <p>{t('park.empty', { park })}</p>
-                    <Link to={withLang('/make', lang)} className="btn btn-gold">{t('header.makeMemorial')}</Link>
-                  </div>
-                ) : (
-                  <div className="park-select-prompt inline">
-                    <GoldDot />
-                    <p>{coarse ? t('park.selectHintTouch') : t('park.selectHint')}</p>
-                  </div>
-                )}
-
-                <p className="action-notice" role="status" aria-live="polite">{!selectedLantern ? notice : ''}</p>
-
-                {nearby.length > 0 && (
-                  <section className="park-drawer-section" aria-labelledby="park-nearby">
-                    <h2 id="park-nearby" className="eyebrow">{t('park.nearby')}</h2>
-                    <ul className="pet-rows park-pet-rows">
-                      {nearby.map(({ lantern }) => (
-                        <li key={lantern.slug} className="pet-row">
-                          <PetPortrait slug={lantern.slug} species={lantern.species} photo={lantern.photo} alt="" size={44} className="rounded" />
-                          <div className="pet-row-text">
-                            <button type="button" className="pet-row-name link-like" onClick={() => selectLantern(lantern.slug)}>
-                              {lantern.name}
-                            </button>
-                            <div className="pet-row-meta">
-                              {[species(lantern), lifeYears(lantern)].filter(Boolean).join(' · ')}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn btn-outline"
-                            aria-label={t('park.walkThereTo', { name: lantern.name })}
-                            onClick={() => walkTo(lantern)}
-                          >
-                            {t('park.walkThere')}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                )}
-
+          {narrow ? (
+            <ParkSheet {...sign} id="park-sheet" hint={coarse ? t('park.touchHint') : null} open={panelOpen} onClose={closePanel}>
+              {groves}
+            </ParkSheet>
+          ) : (
+            <>
+              <ParkSign {...sign} id="park-sign" away={viewOpen || stage !== null} onPoint={setSignPointed}>
                 {groves}
-              </div>
-
-              <footer className="park-drawer-foot">
-                <button type="button" className="park-list-btn" onClick={onList}>
-                  <Icon name="list" size={18} />
-                  {t('park.showList')}
-                </button>
-                {!coarse && !narrow && (
-                  <div className="park-controls">
-                    <div className="keycaps" aria-hidden="true">
-                      <span className="w">W</span>
-                      <span className="a">A</span>
-                      <span>S</span>
-                      <span>D</span>
-                    </div>
-                    <div className="legend-lines">
-                      <div><strong>{t('park.legendWalk')}</strong> {t('park.legendWalkHow')}</div>
-                      <div><strong>{t('park.legendLook')}</strong> {t('park.legendLookHow')}</div>
-                      <div><strong>{t('park.legendGo')}</strong> {t('park.legendGoHow')}</div>
-                    </div>
-                  </div>
-                )}
-              </footer>
-            </aside>
-            {(!selectedLantern || panelOpen) && (
-              <button
-                ref={!narrow ? panelButton : undefined}
-                type="button"
-                className="park-drawer-tab"
-                aria-expanded={panelOpen}
-                aria-controls="park-drawer"
-                aria-label={t('park.openPanel')}
-                onClick={() => {
-                  setSelected(null);
-                  setPanelOpen(true);
-                }}
-              >
-                <span className="park-drawer-tab-pill" aria-hidden="true">
-                  <svg className="park-drawer-arch" viewBox="0 0 25 88" preserveAspectRatio="none">
-                    <path
-                      className="arch-fill"
-                      d="M 0,0 L 2.5,0 Q 2.5,10 11,14 L 17,17 Q 23.5,20 23.5,27 L 23.5,61 Q 23.5,68 17,71 L 11,74 Q 2.5,78 2.5,88 L 0,88 Z"
-                    />
-                    <path
-                      className="arch-stroke"
-                      d="M 2.5,0 Q 2.5,10 11,14 L 17,17 Q 23.5,20 23.5,27 L 23.5,61 Q 23.5,68 17,71 L 11,74 Q 2.5,78 2.5,88"
-                    />
-                  </svg>
-                  <Icon name="chevron-right" size={15} />
-                </span>
-              </button>
-            )}
-          </div>
+              </ParkSign>
+              <ParkKeys shown={(!walked || signPointed) && activeBench === null && !viewOpen && !stage} touch={coarse} />
+            </>
+          )}
         </div>
       </main>
     </>
@@ -966,7 +1019,7 @@ function ParkList({
                         <span className="lantern-card-text">
                           <span className="lantern-card-name">{lantern.name}</span>
                           <span className="muted">
-                            {[t(`species.${lantern.species}`), lifeYears(lantern)].filter(Boolean).join(' · ')}
+                            {[t(`species.${lantern.species}`), lifeYears(lantern, lang)].filter(Boolean).join(' · ')}
                           </span>
                         </span>
                         <Icon name="chevron-right" size={18} className="lantern-card-arrow" />

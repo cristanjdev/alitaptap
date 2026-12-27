@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, anniversaryInYear, datesOn, firstYear, fortiethDay, isAnniversary, isIsoDate, isUndas, lifeSpanYears, manilaDay, ninthNight } from '../shared/dates.ts';
+import { addDays, anniversaryInYear, datesOn, firstYear, fortiethDay, isAnniversary, isIsoDate, isUndas, lifeSpanText, lifeSpanYears, manilaDay, ninthNight } from '../shared/dates.ts';
 import { langFromPath, matchMemorialPath, memorialPath, parkPath, stripLang, withLang } from '../shared/paths.ts';
 import { getPlace, isPlaceCode, parkFor, PLACES, slugify } from '../shared/places.ts';
 import { ISLAND_SHAPES } from '../src/pages/ph-map-data.ts';
@@ -60,6 +60,17 @@ describe('dates (Manila time, passing day counts as day 1)', () => {
   it('gives the years lived from full dates or years alone', () => {
     expect(lifeSpanYears({ born: '2012-05-01', passed: null, bornYear: null, passedYear: 2024 })).toEqual({ from: '2012', to: '2024' });
     expect(lifeSpanYears({ born: null, passed: null, bornYear: null, passedYear: null })).toEqual({ from: null, to: null });
+  });
+
+  it('tells a life within one year in months, when both days are known', () => {
+    const span = (born: string | null, passed: string | null, bornYear: number | null = null, passedYear: number | null = null) =>
+      lifeSpanText({ born, passed, bornYear, passedYear }, 'en-PH');
+    expect(span('2026-11-01', '2026-12-01')).toBe('November – December 2026');
+    expect(span('2026-11-01', '2026-11-20')).toBe('November 2026');
+    expect(span('2025-12-30', '2026-01-02')).toBe('2025 – 2026');
+    expect(span('2026-11-01', null, null, 2026)).toBe('2026');
+    expect(span(null, '2026-11-20')).toBe('2026');
+    expect(span(null, null)).toBe('');
   });
 });
 

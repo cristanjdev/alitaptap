@@ -5,11 +5,17 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { buildCharacter, type CharacterRig } from '../park/Avatar.tsx';
 import {
   createDuskEnvironment,
+  CHARACTER_MODELS,
+  emptyRig,
+  lampsOf,
   loadCharacterGlbRig,
   loadManifestHdrEnvironment,
+  prepareToDraw,
 } from '../park/character-loader.ts';
 import { CHARACTERS, type CharacterId } from '../park/characters.ts';
 import type { Quality } from '../park/quality.ts';
+
+export { preloadCharacters } from '../park/character-loader.ts';
 
 export interface TurntableSpinState {
   yaw: number;
@@ -42,6 +48,10 @@ interface SlotScene {
   boxMinY: number;
   boxSize: THREE.Vector3;
   boxCenter: THREE.Vector3;
+  /** Its character is here and can be drawn without holding the page up. */
+  ready: boolean;
+  /** From 0, not there, to 1, fully there. */
+  shown: number;
   dispose: () => void;
 }
 
@@ -140,31 +150,28 @@ function measureRigMeshes(rig: CharacterRig): THREE.Box3 {
       if (!meshBox.isEmpty()) box.union(meshBox);
     }
   });
+  if (box.isEmpty()) box.set(new THREE.Vector3(-0.3, 0, -0.3), new THREE.Vector3(0.3, 0.9, 0.3));
   return box;
 }
 
 /**
  * The characters carry a lamp strong enough to light the park's ground. Up close it burns white
- * fur and cloaks out, and the glow then spreads from them, so here it is only a soft warmth.
+ * fur and cloaks out, and the glow then spreads from them, so here each stage has a
+ * soft one of its own instead. It is there from the start, so no shader is made twice.
  */
-function softenLamps(rig: CharacterRig): void {
-  rig.root.traverse((node) => {
-    if (!(node instanceof THREE.PointLight)) return;
-    node.intensity = 0.35;
-    node.decay = 1;
-  });
+function takeLamps(rig: CharacterRig): void {
+  for (const lamp of lampsOf(rig.root)) lamp.removeFromParent();
 }
 
 function createSlotScene(
   id: CharacterId,
   initialYaw: number,
-  envTexture: THREE.Texture,
   contactShadowTex: THREE.CanvasTexture,
   moteGeo: THREE.BufferGeometry,
+  /** Its own: shared by scenes with different lights, it would be set up again for each, every frame. */
   moteMat: THREE.Material,
 ): SlotScene {
   const scene = new THREE.Scene();
-  scene.environment = envTexture;
   scene.environmentIntensity = 0.88;
   const camera = new THREE.PerspectiveCamera(30, 0.65, 0.1, 40);
 
@@ -183,6 +190,8 @@ function createSlotScene(
   key.shadow.bias = -0.0005;
   key.shadow.normalBias = 0.022;
   key.shadow.radius = 3.2;
+  // Drawn again every other frame (see tick): they turn slowly, and it is a good part of the work.
+  key.shadow.autoUpdate = false;
 
   // Warm golden back-rim so every character pops cleanly against the dark forest/sea backdrop
   const rim = new THREE.DirectionalLight('#F6CA62', 1.75);
@@ -194,8 +203,9 @@ function createSlotScene(
 
   scene.add(hemi, key, rim, coolRim);
 
-  const rig = buildCharacter(id);
-  softenLamps(rig);
+  // A character with a model of its own comes in a moment; the others are built here.
+  const rig = CHARACTER_MODELS[id].glbUrl ? emptyRig() : buildCharacter(id);
+  takeLamps(rig);
   rig.shadow.visible = false;
   rig.animate({
     t: 0,
@@ -213,7 +223,9 @@ function createSlotScene(
 
   const holder = new THREE.Group();
   holder.rotation.y = initialYaw;
-  holder.add(rig.root);
+  const lamp = new THREE.PointLight('#FFD9A0', 0.35, 8, 1);
+  lamp.position.set(0, 1.8, 0.85);
+  holder.add(rig.root, lamp);
   scene.add(holder);
 
   const box = measureRigMeshes(rig);
@@ -311,6 +323,8 @@ function createSlotScene(
     boxMinY,
     boxSize,
     boxCenter,
+    ready: false,
+    shown: 0,
     dispose() {
       this.rig.dispose();
       discGeo.dispose();
@@ -321,6 +335,7 @@ function createSlotScene(
       ringMat.dispose();
       contactGeo.dispose();
       contactMat.dispose();
+      moteMat.dispose();
     },
   };
 }
@@ -341,6 +356,7 @@ export default function CharacterGalleryCanvas({
   hoveredId,
   quality,
   reducedMotion = false,
+  onReady,
   onFallback,
 }: {
   slotRefs: RefObject<(HTMLDivElement | null)[]>;
@@ -349,11 +365,15 @@ export default function CharacterGalleryCanvas({
   hoveredId: CharacterId | null;
   quality: Quality;
   reducedMotion?: boolean;
+  /** This character is here, and fades in as soon as its card can be seen. */
+  onReady?: (id: CharacterId) => void;
   onFallback?: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const stateRef = useRef({ activeId, hoveredId, reducedMotion });
   stateRef.current = { activeId, hoveredId, reducedMotion };
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -384,11 +404,14 @@ export default function CharacterGalleryCanvas({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.autoClear = false;
+    // Asking whether a shader has gone wrong makes the page wait until it is made.
+    renderer.debug.checkShaderErrors = false;
     renderer.domElement.className = 'char-gallery-canvas';
     host.appendChild(renderer.domElement);
 
-    // Build immediate zero-latency dusk HDRI environment (upgraded if manifest specifies an external .hdr)
-    let activeEnv = createDuskEnvironment(renderer);
+    // The dusk reflections (or an external .hdr named in the manifest) follow in a moment.
+    let live = true;
+    let activeEnv: { texture: THREE.Texture; dispose: () => void } | null = null;
     const contactShadowTex = makeContactShadowTexture();
     const moteGeo = new THREE.SphereGeometry(0.017, 8, 6);
     const moteMat = new THREE.MeshStandardMaterial({
@@ -402,10 +425,9 @@ export default function CharacterGalleryCanvas({
       createSlotScene(
         id,
         spinRef.current[id]?.yaw ?? 0.35 + i * 0.2,
-        activeEnv.texture,
         contactShadowTex,
         moteGeo,
-        moteMat,
+        moteMat.clone(),
       ),
     );
 
@@ -426,55 +448,16 @@ export default function CharacterGalleryCanvas({
     recomputeSharedFraming();
 
     // Progressive external .glb loading + optional external .hdr environment
-    let live = true;
-    void loadManifestHdrEnvironment(renderer).then((externalEnv) => {
-      if (!live) {
-        externalEnv?.dispose();
-        return;
-      }
-      if (externalEnv) {
-        const prev = activeEnv;
-        activeEnv = externalEnv;
-        for (const slot of slots) slot.scene.environment = activeEnv.texture;
-        prev.dispose();
-      }
-    });
-
-    for (const slot of slots) {
-      void loadCharacterGlbRig(slot.id).then((glbRig) => {
+    const envReady = loadManifestHdrEnvironment(renderer)
+      .then((externalEnv) => externalEnv ?? createDuskEnvironment(renderer))
+      .then((env) => {
         if (!live) {
-          glbRig?.dispose();
+          env.dispose();
           return;
         }
-        if (!glbRig) return;
-        softenLamps(glbRig);
-        glbRig.shadow.visible = false;
-        glbRig.animate({
-          t: 0,
-          dt: 0,
-          y: 0,
-          vy: 0,
-          stride: 0,
-          run: 0,
-          walkPhase: 0,
-          air: 0,
-          sit: 0,
-          landDip: 0,
-          reducedMotion: true,
-        });
-        const oldRig = slot.rig;
-        slot.holder.remove(oldRig.root);
-        slot.holder.add(glbRig.root);
-        slot.rig = glbRig;
-        oldRig.dispose();
-
-        const box = measureRigMeshes(glbRig);
-        slot.boxMinY = box.min.y;
-        slot.boxSize.copy(box.getSize(new THREE.Vector3()));
-        slot.boxCenter.copy(box.getCenter(new THREE.Vector3()));
-        recomputeSharedFraming();
+        activeEnv = env;
+        for (const slot of slots) slot.scene.environment = env.texture;
       });
-    }
 
     // Shared HDR render target + selective UnrealBloomPass + alpha-preserving ACES Filmic composite quad
     const initW = Math.max(2, Math.round(host.clientWidth * dpr));
@@ -508,6 +491,103 @@ export default function CharacterGalleryCanvas({
     });
     const compositeQuad = new FullScreenQuad(compositeMat);
 
+    // Laid over a character while it fades in: keeps only a part of what is there.
+    const fadeMat = new THREE.ShaderMaterial({
+      vertexShader: compositeVertex,
+      fragmentShader: 'uniform float uShown; void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, uShown); }',
+      uniforms: { uShown: { value: 0 } },
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.ZeroFactor,
+      blendDst: THREE.SrcAlphaFactor,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+    });
+    const fadeQuad = new FullScreenQuad(fadeMat);
+
+    // Shaders are made in the background, and a character is drawn only once its own are ready.
+    // They must be made for the same target they are drawn to.
+    const prepare = (scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget | null) => {
+      renderer.setRenderTarget(target);
+      const done = prepareToDraw(renderer, scene, camera);
+      renderer.setRenderTarget(null);
+      return done;
+    };
+    const flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const plane = new THREE.PlaneGeometry(2, 2).deleteAttribute('normal');
+    const inFlat = (...materials: THREE.Material[]) => {
+      const scene = new THREE.Scene();
+      for (const material of materials) scene.add(new THREE.Mesh(plane, material));
+      return scene;
+    };
+    const glowReady = Promise.all([
+      prepare(inFlat(bloomPass.materialHighPassFilter, ...bloomPass.separableBlurMaterials, bloomPass.compositeMaterial, bloomPass.blendMaterial, fadeMat), flat, sceneRT),
+      prepare(inFlat(compositeMat), flat, null),
+    ]);
+    // The shaders depend on the reflections, so those go first. Then one character at a time, in the
+    // order they arrive, with a frame between them.
+    let line: Promise<unknown> = Promise.all([envReady, glowReady]);
+    const prepareSlot = (slot: SlotScene) => {
+      const turn = line.then(async () => {
+        if (!live) return;
+        await prepare(slot.scene, slot.camera, sceneRT);
+        await new Promise(requestAnimationFrame);
+      });
+      line = turn;
+      return turn;
+    };
+    const markReady = (slot: SlotScene) => {
+      if (!live) return;
+      slot.ready = true;
+      onReadyRef.current?.(slot.id);
+    };
+    // The chosen one comes first.
+    const inTurn = [...slots].sort((a, b) => Number(b.id === stateRef.current.activeId) - Number(a.id === stateRef.current.activeId));
+    for (const slot of inTurn) {
+      void loadCharacterGlbRig(slot.id).then(async (glbRig) => {
+        if (!live) {
+          glbRig?.dispose();
+          return;
+        }
+        if (!glbRig) {
+          if (!CHARACTER_MODELS[slot.id].glbUrl) {
+            await prepareSlot(slot);
+            markReady(slot);
+            return;
+          }
+          glbRig = buildCharacter(slot.id);
+        }
+        takeLamps(glbRig);
+        glbRig.shadow.visible = false;
+        glbRig.animate({
+          t: 0,
+          dt: 0,
+          y: 0,
+          vy: 0,
+          stride: 0,
+          run: 0,
+          walkPhase: 0,
+          air: 0,
+          sit: 0,
+          landDip: 0,
+          reducedMotion: true,
+        });
+        const oldRig = slot.rig;
+        slot.holder.remove(oldRig.root);
+        slot.holder.add(glbRig.root);
+        slot.rig = glbRig;
+        oldRig.dispose();
+
+        const box = measureRigMeshes(glbRig);
+        slot.boxMinY = box.min.y;
+        slot.boxSize.copy(box.getSize(new THREE.Vector3()));
+        slot.boxCenter.copy(box.getCenter(new THREE.Vector3()));
+        recomputeSharedFraming();
+        await prepareSlot(slot);
+        markReady(slot);
+      });
+    }
+
     const resize = () => {
       const w = Math.max(1, host.clientWidth);
       const h = Math.max(1, host.clientHeight);
@@ -527,14 +607,20 @@ export default function CharacterGalleryCanvas({
     let last = performance.now();
     const start = last;
     let slowFor = 0;
+    let frame = 0;
 
     const tick = (now: number) => {
       raf = requestAnimationFrame(tick);
       const gap = (now - last) / 1000;
       const dt = Math.min(0.05, gap);
       last = now;
+      // Nothing is drawn until the first one can be; it is only a pane of glass until then.
+      if (!slots.some((slot) => slot.ready)) return;
+      frame++;
+      // One new character every few frames, so sending them to the graphics card is spread out.
+      let mayStart = frame % 3 === 0;
       // A second under 28 frames a second: draw fewer pixels. One long gap says nothing about speed.
-      if (gap < 0.3) slowFor = gap > 1 / 28 ? slowFor + gap : Math.max(0, slowFor - gap);
+      if (gap < 0.3 && slots.every((slot) => slot.shown === 1 || !slot.ready)) slowFor = gap > 1 / 28 ? slowFor + gap : Math.max(0, slowFor - gap);
       if (slowFor > 1 && dpr > minDpr) {
         slowFor = 0;
         dpr = Math.max(minDpr, dpr * 0.8);
@@ -576,6 +662,12 @@ export default function CharacterGalleryCanvas({
         ) {
           continue;
         }
+        if (!slot.ready || (slot.shown === 0 && !mayStart)) continue;
+        if (slot.shown === 0) mayStart = false;
+        // The first step is a small one: the frame that brings it in may be a long one.
+        slot.shown = rm ? 1 : Math.min(1, slot.shown + Math.min(dt, 0.02) / 0.38);
+
+        slot.key.shadow.needsUpdate = slot.shown < 1 || (frame + i) % 2 === 0;
 
         const spin = spinRef.current[slot.id];
         const isActive = slot.id === curActive;
@@ -644,6 +736,10 @@ export default function CharacterGalleryCanvas({
         sceneRT.scissor.set(vx * sx, vy * sy, rect.width * sx, rect.height * sy);
         renderer.setRenderTarget(sceneRT);
         renderer.render(slot.scene, slot.camera);
+        if (slot.shown < 1) {
+          fadeMat.uniforms.uShown!.value = slot.shown * slot.shown * (3 - 2 * slot.shown);
+          fadeQuad.render(renderer);
+        }
       }
 
       // 2. Run selective HDR Bloom pass (threshold 1.32 isolates lanterns, fireflies, wings & active pedestal rings)
@@ -666,7 +762,7 @@ export default function CharacterGalleryCanvas({
       cancelAnimationFrame(raf);
       observer.disconnect();
       for (const slot of slots) slot.dispose();
-      activeEnv.dispose();
+      activeEnv?.dispose();
       contactShadowTex.dispose();
       moteGeo.dispose();
       moteMat.dispose();
@@ -674,6 +770,9 @@ export default function CharacterGalleryCanvas({
       bloomPass.dispose();
       compositeMat.dispose();
       compositeQuad.dispose();
+      fadeMat.dispose();
+      fadeQuad.dispose();
+      plane.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     };

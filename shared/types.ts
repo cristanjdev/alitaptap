@@ -49,13 +49,15 @@ export type ReportReason = (typeof REPORT_REASONS)[number];
 
 /** Lanterns per grove. A park opens a new grove when the last one fills. */
 export const GROVE_SIZE = 150;
+/** Trees per grove, three lanterns to a tree: slot s hangs on tree s % 50. The database counts by it too. */
+export const LANTERN_TREES = 50;
 
 /** One lantern in a grove file. Kept small: a grove holds up to GROVE_SIZE of them. */
 export interface Lantern {
   slug: string;
   name: string;
   species: Species;
-  /** 0-based position within the grove. Kept while the pet stays public; never reused. */
+  /** 0-based position within the grove. Kept while the pet stays public; the next pet takes it after that. */
   slot: number;
   /** Small photo URL. Null means draw the illustrated portrait (no photo, or a sensitive one). */
   photo: string | null;
@@ -78,6 +80,8 @@ export interface ParkSummary {
   /** Groves opened so far; at least 1. */
   groves: number;
   lanterns: number;
+  /** Trees with a lantern, in all its groves. Missing until the database counts them. */
+  trees?: number;
   /** False while a moderator has closed it: its lanterns stay, new ones wait until it opens. */
   open: boolean;
 }
@@ -85,7 +89,8 @@ export interface ParkSummary {
 /** The parks of the active layout (plan change, 11 Dec 2026: moderators pick the layout). */
 export interface ParkList {
   layout: ParkLayout;
-  parks: { code: string; open: boolean; lanterns: number }[];
+  /** Trees and groves are missing until the database counts them. */
+  parks: { code: string; open: boolean; lanterns: number; trees?: number; groves?: number }[];
 }
 
 export interface MemorialPhoto {
@@ -179,6 +184,8 @@ export interface OwnPet {
   /** "family": someone else's memorial you were invited to. */
   role: 'owner' | 'family';
   photo: string | null;
+  /** The park its lantern hangs in now, null if in none. Missing until the database tells. */
+  park?: string | null;
   createdAt: string;
 }
 

@@ -6,6 +6,7 @@ import type { Lantern } from '../../shared/types.ts';
 import { buildAtlas, tileRects, toUv } from './atlas.ts';
 import { BACK_TILES, createBackSheet, NEAR_BACKS, shareTiles } from './back-sheet.ts';
 import type { ParkController } from './controller.ts';
+import { isLit, lanternSize } from './growing.ts';
 import { easeInOut, LANTERN_SCALE, STRING_TOP } from './lantern-flight.ts';
 import { LEDGE_RADIUS, LEDGE_Y, PHOTO_RADIUS, PHOTO_Y, PHOTO_Z, SHADE_Y, shadeWithWindows, windowBevel, windowRing } from './lantern-shape.ts';
 import type { LanternBack } from './lantern-words.ts';
@@ -132,6 +133,8 @@ export function Lanterns({
   selectedRef.current = selected;
   const flareRef = useRef<{ index: number; start: number } | null>(null);
   const chosen = useRef(selected);
+  /** The new pet whose lantern has been lit, so that it flares once. */
+  const litFor = useRef<string | null>(null);
   const answers = useMemo(() => lanterns.map(createAnswer), [lanterns]);
 
   const meshes = useMemo(() => {
@@ -362,6 +365,12 @@ export function Lanterns({
       const answer = answers[lanterns.findIndex((lantern) => lantern.slug === selectedSlug)];
       if (answer) Object.assign(answer, { speed: CHOSEN_PUSH, sincePush: 0 });
     }
+    // A new pet's lantern comes out dark on its tree, and is lit.
+    const { growth } = controller;
+    if (growth && litFor.current !== growth.slug && isLit(growth)) {
+      litFor.current = growth.slug;
+      flareRef.current = { index: lanterns.findIndex((l) => l.slug === growth.slug), start: performance.now() };
+    }
     const flaring = flareRef.current;
     const flareAge = flaring ? (performance.now() - flaring.start) / 1000 : Infinity;
     if (flareAge > FLARE_SECONDS) flareRef.current = null;
@@ -384,18 +393,22 @@ export function Lanterns({
       if (!reducedMotion) sway += answer.angle;
       sway *= 1 - near;
 
+      const isNew = growth?.slug === lantern.slug;
+      const full = isNew ? Math.max(0.001, lanternSize(growth)) : 1;
+      const dark = isNew && !isLit(growth);
+
       // Lantern and string swing together from the branch.
       const swing = Math.sin(sway);
       const drop = Math.cos(sway);
       const hang = (length: number) =>
         dummy.position.set(
-          spot.x + length * swing * Math.cos(yaw),
-          spot.y + STRING_TOP - length * drop,
-          spot.z - length * swing * Math.sin(yaw),
+          spot.x + full * length * swing * Math.cos(yaw),
+          spot.y + STRING_TOP - full * length * drop,
+          spot.z - full * length * swing * Math.sin(yaw),
         );
       hang(STRING_TOP);
       dummy.rotation.set(0, yaw, sway);
-      dummy.scale.set(1, 1, 1);
+      dummy.scale.set(full, full, full);
       dummy.updateMatrix();
       meshes.body.setMatrixAt(i, dummy.matrix);
       meshes.backs.setMatrixAt(i, dummy.matrix);
@@ -407,7 +420,7 @@ export function Lanterns({
 
       // The string from the branch down to the lantern's top.
       hang(STRING_LENGTH / 2);
-      dummy.scale.set(1, STRING_LENGTH, 1);
+      dummy.scale.set(full, full * STRING_LENGTH, full);
       dummy.updateMatrix();
       meshes.strings.setMatrixAt(i, dummy.matrix);
 
@@ -417,6 +430,7 @@ export function Lanterns({
         const fade = 1 - flareAge / FLARE_SECONDS;
         glow += 2.6 * fade * (reducedMotion ? 1 : 0.8 + 0.2 * Math.sin(flareAge * 9));
       }
+      if (dark) glow = 0;
       // Its light sinks as the camera comes close, and wakes again in the close-up.
       glow += (ASLEEP - glow) * near;
       hang(STRING_TOP);
@@ -431,8 +445,8 @@ export function Lanterns({
       dummy.scale.set(4.6, 1, 4.6);
       dummy.updateMatrix();
       meshes.pools.setMatrixAt(i, dummy.matrix);
-      meshes.pools.setColorAt(i, color.copy(HALO).multiplyScalar(0.15 * Math.max(0.5, glow)));
-      meshes.body.setColorAt(i, color.copy(WARM).multiplyScalar(0.92 + 0.12 * glow));
+      meshes.pools.setColorAt(i, color.copy(HALO).multiplyScalar(dark ? 0 : 0.15 * Math.max(0.5, glow)));
+      meshes.body.setColorAt(i, color.copy(WARM).multiplyScalar(dark ? 0.34 : 0.92 + 0.12 * glow));
     }
     for (const mesh of [meshes.body, meshes.wood, meshes.brass, meshes.plaqueBacks, meshes.strings, meshes.photos, meshes.backs, meshes.plaques, meshes.halos, meshes.pools]) {
       mesh.instanceMatrix.needsUpdate = true;

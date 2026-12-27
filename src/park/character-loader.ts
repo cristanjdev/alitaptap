@@ -3,7 +3,16 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { CharacterId } from './characters.ts';
+import aspinModel from '../assets/characters/aspin.glb?url';
+import catModel from '../assets/characters/cat.glb?url';
+import diwataModel from '../assets/characters/diwata.glb?url';
+import keeperModel from '../assets/characters/keeper.glb?url';
+import kittenModel from '../assets/characters/kitten.glb?url';
+import talaModel from '../assets/characters/tala.glb?url';
 import { BENCH_SEAT_HEIGHT } from './layout.ts';
+import { isPerson, makePersonRig } from './person-rig.ts';
+import { isPet, makePetRig } from './pet-rig.ts';
+import { glowTexture } from './textures.ts';
 
 /**
  * Modular external `.glb` character loader & dusk HDRI environment builder.
@@ -61,11 +70,11 @@ export interface CharacterModelSpec {
 }
 
 export const CHARACTER_MODELS: Record<CharacterId, CharacterModelSpec> = {
-  cat: { id: 'cat', targetHeight: 0.92, yawOffset: Math.PI, hoverOffset: 0 },
-  aspin: { id: 'aspin', targetHeight: 1.05, yawOffset: Math.PI, hoverOffset: 0 },
-  keeper: { id: 'keeper', targetHeight: 1.56, yawOffset: Math.PI, hoverOffset: 0 },
-  spirit: { id: 'spirit', targetHeight: 1.48, yawOffset: Math.PI, hoverOffset: 0.08 },
-  tala: { id: 'tala', targetHeight: 1.24, yawOffset: Math.PI, hoverOffset: 0 },
+  cat: { id: 'cat', glbUrl: catModel, targetHeight: 1.06, yawOffset: Math.PI, hoverOffset: 0 },
+  aspin: { id: 'aspin', glbUrl: aspinModel, targetHeight: 1.16, yawOffset: Math.PI, hoverOffset: 0 },
+  keeper: { id: 'keeper', glbUrl: keeperModel, targetHeight: 1.56, yawOffset: Math.PI, hoverOffset: 0 },
+  spirit: { id: 'spirit', glbUrl: diwataModel, targetHeight: 1.5, yawOffset: Math.PI, hoverOffset: 0.08 },
+  tala: { id: 'tala', glbUrl: talaModel, targetHeight: 1.24, yawOffset: Math.PI, hoverOffset: 0 },
 };
 
 interface ManifestData {
@@ -125,6 +134,10 @@ function loadGltfCached(url: string, dracoPath?: string | null): Promise<GLTF | 
         }),
     );
     gltfCache.set(url, promise);
+    // A download that failed is tried again the next time, not remembered.
+    void promise.then((gltf) => {
+      if (!gltf) gltfCache.delete(url);
+    });
   }
   return promise;
 }
@@ -149,6 +162,8 @@ function enhanceImportedMaterials(root: THREE.Object3D, id: CharacterId): void {
     if (!(node instanceof THREE.Mesh)) return;
     node.castShadow = true;
     node.receiveShadow = true;
+    // Its size is worked out standing still, and a jump or a stretched tail goes past that.
+    if (node instanceof THREE.SkinnedMesh) node.frustumCulled = false;
 
     const name = `${node.name} ${node.parent?.name ?? ''}`.toLowerCase();
     const isEmissiveProp = /lantern|glow|firefly|halo|orb|star|lamp|light|tail_tip/.test(name);
@@ -164,6 +179,7 @@ function enhanceImportedMaterials(root: THREE.Object3D, id: CharacterId): void {
         return new THREE.MeshPhysicalMaterial({
           color: baseColor,
           map,
+          vertexColors: 'vertexColors' in m && m.vertexColors === true,
           roughness: 0.14,
           metalness: 0.05,
           ior: 1.38,
@@ -235,20 +251,138 @@ export function normalizeModelTransform(
 }
 
 /**
+ * Without this, three.js works out the size of a figure from every one of its points and the bones
+ * that move them, which holds the page up. Our own figures are saved in the pose they stand in, so
+ * the size in the file is already right.
+ */
+function useStoredSize(root: THREE.Object3D): void {
+  root.traverse((node) => {
+    if (!(node instanceof THREE.SkinnedMesh)) return;
+    const geometry = node.geometry as THREE.BufferGeometry;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    node.boundingBox = geometry.boundingBox!.clone();
+    node.boundingSphere = geometry.boundingSphere!.clone();
+  });
+}
+
+/** Starts fetching the characters before they are asked for. */
+export function preloadCharacters(): void {
+  for (const { glbUrl } of Object.values(CHARACTER_MODELS)) if (glbUrl) void loadGltfCached(glbUrl);
+  void loadGltfCached(kittenModel);
+}
+
+/**
+ * Gets the shaders of `object` ready in the background, for the scene it is about to join, so the
+ * page never waits for them. Gives up waiting after a few seconds; it can then be drawn anyway.
+ */
+export async function prepareToDraw(gl: THREE.WebGLRenderer, object: THREE.Object3D, camera: THREE.Camera, scene: THREE.Scene | null = null): Promise<void> {
+  await Promise.race([gl.compileAsync(object, camera, scene), new Promise((done) => setTimeout(done, 4000))]);
+}
+
+/** The lamps of a character. */
+export function lampsOf(root: THREE.Object3D): THREE.PointLight[] {
+  const lamps: THREE.PointLight[] = [];
+  root.traverse((node) => {
+    if (node instanceof THREE.PointLight) lamps.push(node);
+  });
+  return lamps;
+}
+
+/** Nothing to see yet: stands in for a character while its model is on the way. */
+export function emptyRig(): CharacterRig {
+  const { shadow, shadowMat } = makeGlbShadow();
+  const root = new THREE.Group();
+  // An unlit lamp: the park's shaders are made for one, and would all be made again when it arrives.
+  root.add(new THREE.PointLight('#FFD9A0', 0, 8, 1.6));
+  return {
+    root,
+    shadow,
+    shadowMat,
+    animate() {},
+    dispose() {
+      shadow.geometry.dispose();
+      shadowMat.dispose();
+    },
+  };
+}
+
+/** One of our own sculpted characters: its skeleton moves it, and the light it carries shows the way. */
+function sculptedCharacter(
+  model: THREE.Object3D,
+  holder: THREE.Object3D,
+  kitten: THREE.Object3D | null,
+  { root, stand, shadow, shadowMat }: { root: THREE.Group; stand: THREE.Group; shadow: THREE.Mesh; shadowMat: THREE.MeshBasicMaterial },
+): CharacterRig {
+  const pivot = holder.children[0]!;
+  const scale = pivot.scale.x;
+  const pet = isPet(model);
+  // People turn about their own middle, whatever they hold out to one side.
+  if (!pet) pivot.position.set(0, pivot.position.y, 0);
+  holder.updateMatrixWorld(true);
+  const glow = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: glowTexture(), color: '#FFDC92', transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+  );
+  // Above and a little behind, so it lights the ground and their back without burning out their colours.
+  const lamp = new THREE.PointLight('#FFD9A0', 1.9, 8, 1.6);
+  lamp.position.set(0, pet ? 1.55 : 2.05, 0.85);
+  model.getObjectByName('glow')?.add(glow);
+  stand.add(lamp);
+  const { animate } = pet ? makePetRig(model, stand, scale) : makePersonRig(model, stand, scale);
+
+  // Tala's kitten trots along at her side on its own four paws.
+  let beside: ((state: CharacterFrameState) => void) | null = null;
+  if (kitten) {
+    const place = new THREE.Group();
+    const small = normalizeModelTransform(kitten, 0.46);
+    place.position.set(-0.4, 0, -0.08);
+    place.add(small);
+    root.add(place);
+    beside = makePetRig(kitten, place, small.children[0]!.scale.x).animate;
+  }
+
+  return {
+    root,
+    shadow,
+    shadowMat,
+    isGlb: true,
+    animate(state) {
+      animate(state);
+      // Short legs take quicker steps, and a kitten looks about in its own time.
+      beside?.({ ...state, t: state.t + 2.3, y: state.y * 0.7, walkPhase: state.walkPhase * 1.35 });
+      const size = 0.4 + (state.reducedMotion ? 0 : Math.sin(state.t * 3.2) * 0.04);
+      glow.scale.set(size, size, 1);
+    },
+    dispose() {
+      shadow.geometry.dispose();
+      shadowMat.dispose();
+      glow.material.dispose();
+      root.traverse((node) => {
+        if (!(node instanceof THREE.SkinnedMesh)) return;
+        node.skeleton.dispose();
+        for (const m of Array.isArray(node.material) ? node.material : [node.material]) (m as THREE.Material).dispose();
+      });
+    },
+  };
+}
+
+/**
  * Loads an external `.glb` character rig if configured in `CHARACTER_MODELS` or
  * `/models/characters/manifest.json`. Returns `null` when no `.glb` is configured or load fails,
  * letting the caller cleanly stay on the procedural PBR rig.
  */
 export async function loadCharacterGlbRig(id: CharacterId): Promise<CharacterRig | null> {
   const spec = CHARACTER_MODELS[id];
-  const manifest = await fetchCharacterManifest();
-  const url = spec.glbUrl ?? manifest.models[id];
+  const manifest = spec.glbUrl ? null : await fetchCharacterManifest();
+  const url = spec.glbUrl ?? manifest?.models[id];
   if (!url) return null;
 
-  const gltf = await loadGltfCached(url, manifest.dracoPath);
+  const [gltf, kitten] = await Promise.all([loadGltfCached(url, manifest?.dracoPath), id === 'tala' ? loadGltfCached(kittenModel) : null]);
   if (!gltf) return null;
 
   const cloned = SkeletonUtils.clone(gltf.scene);
+  const sculpted = isPet(cloned) || isPerson(cloned);
+  if (sculpted) useStoredSize(cloned);
   enhanceImportedMaterials(cloned, id);
   const modelHolder = normalizeModelTransform(cloned, spec.targetHeight, spec.yawOffset);
 
@@ -258,6 +392,15 @@ export async function loadCharacterGlbRig(id: CharacterId): Promise<CharacterRig
   root.add(body);
   const { shadow, shadowMat } = makeGlbShadow();
   root.add(shadow);
+
+  if (sculpted) {
+    const friend = kitten ? SkeletonUtils.clone(kitten.scene) : null;
+    if (friend) {
+      useStoredSize(friend);
+      enhanceImportedMaterials(friend, id);
+    }
+    return sculptedCharacter(cloned, modelHolder, friend, { root, stand: body, shadow, shadowMat });
+  }
 
   // Set up AnimationMixer if the .glb includes rigged skeletal clips.
   const clips = gltf.animations ?? [];
@@ -347,12 +490,11 @@ export async function loadCharacterGlbRig(id: CharacterId): Promise<CharacterRig
  * wings, brushed brass, silk sheen, and glossy eyes reflect moody sunset warmth & deep twilight teal.
  * Also supports upgrading seamlessly to an external `.hdr` file if `manifest.json` specifies `"hdr"`.
  */
-export function createDuskEnvironment(renderer: THREE.WebGLRenderer): {
+export async function createDuskEnvironment(renderer: THREE.WebGLRenderer): Promise<{
   texture: THREE.Texture;
   dispose: () => void;
-} {
+}> {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
 
   const envScene = new THREE.Scene();
   envScene.background = new THREE.Color('#091D29');
@@ -399,6 +541,17 @@ export function createDuskEnvironment(renderer: THREE.WebGLRenderer): {
   groundBounce.rotation.x = -Math.PI / 2;
   groundBounce.position.y = -4;
   envScene.add(groundBounce);
+
+  // A rehearsal first: every step only asks for its shaders, which are then made in the background.
+  const draw = renderer.render;
+  const steps: Promise<unknown>[] = [];
+  renderer.render = (scene, camera) => void steps.push(renderer.compileAsync(scene, camera));
+  try {
+    pmrem.fromScene(envScene, 0.04).dispose();
+  } finally {
+    renderer.render = draw;
+  }
+  await Promise.race([Promise.all(steps), new Promise((done) => setTimeout(done, 4000))]);
 
   const rt = pmrem.fromScene(envScene, 0.04);
 

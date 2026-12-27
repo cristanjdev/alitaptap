@@ -358,7 +358,7 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
     : memorial.passedYear
       ? String(memorial.passedYear)
       : '';
-  const yearsText = lifeYears(memorial);
+  const yearsText = lifeYears(memorial, lang);
   const hasBorn = Boolean(memorial.born || memorial.bornYear);
   const hasPassed = Boolean(memorial.passed || memorial.passedYear);
   const yearsLabel =
@@ -366,7 +366,8 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
       ? t('make.about.born')
       : !hasBorn && hasPassed
         ? t(`make.about.goneShort.${memorial.deathWording === 'missing' ? 'missing' : 'passed'}`)
-        : t('make.save.years');
+        : // Within one year it is told in months.
+          t(memorial.born && memorial.passed && memorial.born.slice(0, 4) === memorial.passed.slice(0, 4) ? 'make.save.datesTitle' : 'make.save.years');
 
   const rawPedestalFacts: Array<{ label: string; value: string; wide?: boolean }> = [
     { label: memorial.breed ? t('make.about.breed') : t('make.save.kind'), value: kind },
@@ -484,7 +485,7 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
                 <Suspense fallback={staticCapizFrame}>
                   <MemorialLanternStage
                     name={name}
-                    subtitle={lifeYears(memorial)}
+                    subtitle={lifeYears(memorial, lang)}
                     back={lanternBack(memorial, place, t, lang)}
                     photoUrl={photo?.large ?? null}
                     fallbackPortraitUrl={fallbackPortrait}
@@ -600,9 +601,9 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
               {notice && <p className="action-notice pedestal-notice" role="status" aria-live="polite">{notice}</p>}
 
               {memorial.lantern && park && (
-                <Link className="see-in-park pedestal-park-link" to={parkPath(memorial.lantern.place, lang, slug)}>
-                  <GoldDot />
-                  <span>{t('memorial.seeInPark', { name, park })}</span>
+                <Link className="btn btn-outline pedestal-park-link" to={parkPath(memorial.lantern.place, lang, slug)} state={{ visit: true }}>
+                  <Icon name="tree" size={18} />
+                  <span>{t('park.visitTree', { name })}</span>
                 </Link>
               )}
               {memorial.visibility === 'unlisted' && <p className="muted small-print pedestal-unlisted">{t('memorial.unlisted')}</p>}
