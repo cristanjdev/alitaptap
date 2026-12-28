@@ -42,7 +42,32 @@ import {
   type CameraPose,
   type Lens,
 } from '../src/park/lantern-flight.ts';
+import { mapView, NEAR } from '../src/park/Minimap.tsx';
 import { NavGrid } from '../src/park/navgrid.ts';
+
+describe('the small map', () => {
+  it('keeps the visitor in the middle close up, and at their place on the whole island', () => {
+    expect(mapView(1, 20)).toEqual({ zoom: NEAR, land: -20 * NEAR, mark: 0 });
+    expect(mapView(0, 20)).toMatchObject({ zoom: 1, mark: 20 });
+    expect(mapView(0, 20).land).toBeCloseTo(0);
+  });
+
+  it('keeps the visitor on the same ground all the way in between', () => {
+    for (const near of [0.2, 0.5, 0.8]) {
+      const { zoom, land, mark } = mapView(near, 20);
+      expect(land + 20 * zoom).toBeCloseTo(mark);
+    }
+  });
+
+  it('draws back in one steady movement as it opens, never in and out again', () => {
+    const small = 0.34;
+    const onScreen = [1, 0.8, 0.6, 0.4, 0.2, 0].map((near) => mapView(near, 0, small).zoom * (1 - (1 - small) * near));
+    const steps = onScreen.slice(1).map((size, i) => size - onScreen[i]!);
+    expect(onScreen[0]).toBeCloseTo(small * NEAR);
+    expect(onScreen.at(-1)).toBeCloseTo(1);
+    for (const step of steps) expect(step).toBeCloseTo((1 - small * NEAR) / steps.length);
+  });
+});
 
 describe('park layout', () => {
   const layout = buildLayout('cebu');

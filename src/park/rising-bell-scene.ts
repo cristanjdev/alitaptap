@@ -4,6 +4,8 @@ import { CLOSEUP_FOV, CLOSEUP_YAW, closeupDistance, closeupOffsetY, closeupPose,
 import { LEDGE_RADIUS, LEDGE_Y, PHOTO_RADIUS, PHOTO_Y, PHOTO_Z, SHADE_HEIGHT, SHADE_RADIUS, SHADE_Y, shadeWithWindows, windowBevel, windowRing } from './lantern-shape.ts';
 import { DOOR_OPEN, moveDoor, moveSway, newDoor, newSway, type DoorWish } from './lantern-door.ts';
 import { buildInside, type LanternInside } from './lantern-inside.ts';
+import { LANDS } from './lantern-gifts.ts';
+import { buildMotes, roundIn } from './lantern-motes.ts';
 import { drawBack, plainBack, type LanternBack } from './lantern-words.ts';
 import { LANTERN_HEIGHT, LANTERN_HEIGHT_STEP } from './layout.ts';
 import { CROWN, lanternBough, TREE_HEIGHT, treeCrown, treeSprouts, treeWood } from './tree-shape.ts';
@@ -89,18 +91,10 @@ export interface RisingBellSceneController {
   /** Where the word for the door goes, as last drawn. Null without a door. */
   wordSpot: () => Spot | null;
   spawnBurst: (kind: 'firefly' | 'sampaguita' | 'favourite', reducedMotion: boolean) => void;
+  /** One more of the pet's favourite thing for inside: it waits until the door is open and `letFall` is called. */
+  holdGift: () => void;
+  letFall: () => void;
   dispose: () => void;
-}
-
-interface BurstParticle {
-  sprite: THREE.Sprite;
-  vx: number;
-  vy: number;
-  vz: number;
-  wobblePhase: number;
-  baseScale: number;
-  age: number;
-  life: number;
 }
 
 /** A sampaguita on the ledge, or on its way down to it. */
@@ -112,6 +106,13 @@ interface Flower {
 }
 
 /** A firefly on its way into the lantern after someone tapped Light. */
+/** What a firefly on its way leaves behind it: how far along it is, and what is owed. */
+interface Trail {
+  owed: number;
+  last: THREE.Vector3 | null;
+}
+const newTrail = (): Trail => ({ owed: 0, last: null });
+
 interface Visitor {
   rig: { group: THREE.Group; wingL: THREE.Group; wingR: THREE.Group; glow: THREE.Sprite };
   from: THREE.Vector3;
@@ -119,16 +120,23 @@ interface Visitor {
   age: number;
   /** Through the open door, not under the eaves. */
   inside: boolean;
+  trail: Trail;
 }
 
 /** Fireflies that come while the lantern wakes, and lights that can wander inside it. */
-const COMERS = 5;
+const COMERS = 7;
 const INNER_LIGHTS = 8;
-const VISIT_SECONDS = 1.35;
+/** In at the open door, or once round the lantern first. */
+const VISIT_SECONDS = { inside: 1.35, round: 2 };
 const FLOWER_SLOTS = 18;
 const FALL_SECONDS = 1.9;
 /** When the `i`th firefly slips in, as a share of the waking. */
-const arrivalOf = (i: number): number => 0.34 + (i / (COMERS - 1)) * 0.5;
+const arrivalOf = (i: number): number => 0.36 + (i / (COMERS - 1)) * 0.48;
+/** How long one's round is, as a share of the waking. */
+const ROUND = 0.35;
+/** All of them are in, and the lantern is at its brightest. */
+const ALIGHT = 0.93;
+const LOOSE_PETALS = 14;
 
 const smooth = (from: number, to: number, x: number): number => {
   const k = Math.max(0, Math.min(1, (x - from) / (to - from)));
@@ -545,7 +553,6 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   const leafShadowTex = makeLeafShadowTex();
   const fireflyGlowTex = makeFireflyGlowTex();
   const haloTex = makeGlowTex('rgba(255, 206, 122, 0.95)', 'rgba(250, 180, 84, 0.42)', 'rgba(240, 170, 80, 0)');
-  const favGlowTex = makeGlowTex('rgba(255, 245, 210, 1)', 'rgba(232, 131, 58, 0.72)', 'rgba(232, 131, 58, 0)');
 
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
@@ -962,6 +969,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     // Not all in a row: every other place first.
     return (scatter ? free.find((slot) => slot % 2 === 1) : undefined) ?? free[0] ?? slots[0]!;
   };
+  const fading: THREE.Group[] = [];
   const dropFlower = (flower: Flower) => {
     altar.remove(flower.group);
     flowers.splice(flowers.indexOf(flower), 1);
@@ -1008,21 +1016,24 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   halo.position.set(0, 0, -1.3);
   scene.add(halo);
 
-  // The fireflies that come to wake it: each from its own corner of the dusk, in under the eaves
+  const motes = buildMotes();
+  scene.add(motes.points);
+
+  // The fireflies that come to wake it: up out of the grass, round behind it, and in under the eaves
   const comers = Array.from({ length: COMERS }, (_, i) => {
     const rig = buildFireflyBody(i % 2 ? '#FCE076' : '#EDF682', 0.6);
     rig.group.visible = false;
     scene.add(rig.group);
     const side = i % 2 ? 1 : -1;
-    return { rig, from: new THREE.Vector3(side * (2.6 + i * 0.35), 1.5 - i * 0.75, 0.4 + (i % 3) * 0.7), side };
+    return { rig, side, trail: newTrail() };
   });
   const visitors: Visitor[] = [];
   /** Where one that comes through the open door is when it joins the others. */
   const WITHIN = (side: number) => [side * 0.12, 0.16, 0.2] as const;
-  /** Where a firefly is on its way in, `k` 0 to 1: a loose curve that ends at the edge of the shade. */
-  const wayIn = (from: THREE.Vector3, side: number, k: number, out: THREE.Vector3, inside: boolean): THREE.Vector3 => {
+  /** From where the visitor stands and in at the open door, `k` 0 to 1, in a loose curve. */
+  const wayIn = (from: THREE.Vector3, side: number, k: number, out: THREE.Vector3): THREE.Vector3 => {
     const e = smooth(0, 1, k);
-    const end = inside ? WITHIN(side) : ([side * 1.0, 0.72, 0.52] as const);
+    const end = WITHIN(side);
     const loop = Math.sin(e * Math.PI);
     return out.set(
       from.x + (end[0] - from.x) * e + loop * side * 0.45 + Math.sin(k * 11) * 0.09 * (1 - e),
@@ -1032,9 +1043,30 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   };
   const spotNow = new THREE.Vector3();
   const spotSoon = new THREE.Vector3();
-  const flyIn = (rig: Visitor['rig'], from: THREE.Vector3, side: number, k: number, time: number, inside = false) => {
-    wayIn(from, side, k, spotNow, inside);
-    wayIn(from, side, Math.min(1, k + 0.03), spotSoon, inside);
+  const trailColors = ['#F3F58C', '#FFDF7A'].map((c) => new THREE.Color(c));
+  /** It draws a soft tail of light in the air, as close together however fast it flies. */
+  const TAIL_GAP = highQuality ? 0.028 : 0.05;
+  const leaveTrail = (trail: Trail, now: THREE.Vector3, seen: number) => {
+    const last = trail.last ?? now.clone();
+    trail.owed += last.distanceTo(now) / TAIL_GAP;
+    const n = Math.min(30, Math.floor(trail.owed));
+    trail.owed = Math.min(1, trail.owed - n);
+    for (let j = 1; j <= n; j++) {
+      const at = last.clone().lerp(now, j / n);
+      const off = () => (Math.random() - 0.5) * 0.03;
+      motes.add({
+        at: [at.x + off(), at.y + off(), at.z + off()],
+        way: [off() * 2, -0.04 - Math.random() * 0.08, off() * 2],
+        size: (0.05 + Math.random() * 0.07) * (0.3 + 0.7 * seen),
+        seconds: 0.35 + Math.random() * Math.random() * 1.3,
+        color: trailColors[Math.random() < 0.5 ? 0 : 1]!,
+      });
+    }
+    trail.last = last.copy(now);
+  };
+  const flyIn = (rig: Visitor['rig'], way: (k: number, out: THREE.Vector3) => THREE.Vector3, side: number, k: number, time: number, trail: Trail, inside = false) => {
+    way(k, spotNow);
+    way(Math.min(1, k + 0.03), spotSoon);
     rig.group.position.copy(spotNow);
     rig.group.rotation.y = Math.atan2(spotSoon.x - spotNow.x, spotSoon.z - spotNow.z);
     const flap = Math.sin(time * 46 + side) * 0.6;
@@ -1044,6 +1076,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     const seen = smooth(0, 0.18, k) * (inside ? 1 - 0.35 * smooth(0.6, 1, k) : 1 - smooth(0.88, 1, k));
     rig.group.scale.setScalar(0.4 + 0.6 * seen);
     rig.glow.material.opacity = 0.95 * seen;
+    leaveTrail(trail, spotNow, seen);
   };
 
   // Realistic 3D drifting bioluminescent fireflies (delicate insect silhouette + fluttering wings + crisp tail glow + soft flight wake)
@@ -1121,8 +1154,14 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     });
   }
 
-  const bursts: BurstParticle[] = [];
   let flareBoost = 0;
+  /** Where the flare is going: the light swells up to it, and never jumps. */
+  let flareGoal = 0;
+  const kick = (strength: number) => {
+    flareGoal = Math.max(flareGoal, strength);
+  };
+  /** Seconds until the gift that is falling inside lies there. */
+  let landing: number | null = null;
   let sampPulse = 0;
   /** Flowers whose arrival has been shown. */
   let settledFlowers = 0;
@@ -1138,15 +1177,59 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   let room = 0;
   let roomRight = 0;
   const isOpen = () => locket !== null && door.angle > DOOR_OPEN * 0.45;
+
+  // Loose petals that come down with a flower. They fall beside the pet's face, never before it.
+  const loose = Array.from({ length: LOOSE_PETALS }, () => {
+    const petal = new THREE.Mesh(petalGeo, matPetal);
+    petal.visible = false;
+    scene.add(petal);
+    return { petal, age: 0, seconds: 0, angle: 0, out: 0, top: 0, phase: 0 };
+  });
+  const shower = () => {
+    loose.forEach((one, i) => {
+      // From just right of the window, round behind, to just left of it.
+      const share = (i + Math.random() * 0.7) / LOOSE_PETALS;
+      one.angle = Math.PI / 2 + 0.85 + share * (Math.PI * 2 - 1.7);
+      one.out = 1.2 + Math.random() * 0.5;
+      one.top = 1.5 + Math.random() * 0.9;
+      one.seconds = 2.6 + Math.random() * 1.3;
+      one.age = -Math.random() * 0.9;
+      one.phase = Math.random() * Math.PI * 2;
+    });
+  };
+  const movePetals = (dt: number) => {
+    for (const one of loose) {
+      if (one.age >= one.seconds) continue;
+      one.age += dt;
+      const k = one.age / one.seconds;
+      one.petal.visible = k > 0 && k < 1;
+      if (!one.petal.visible) continue;
+      // It swings from side to side on the air, and tips with each swing.
+      const swing = Math.sin(one.age * 3.2 + one.phase);
+      const angle = one.angle + swing * 0.13;
+      one.petal.position.set(Math.cos(angle) * (one.out + k * 0.25), one.top - k * 3.5 + Math.abs(swing) * 0.07, Math.sin(angle) * (one.out + k * 0.25));
+      one.petal.rotation.set(swing * 0.9, one.phase + one.age * 1.4, Math.cos(one.age * 3.2 + one.phase) * 0.8);
+      const size = 1.7 * smooth(0, 0.12, k) * (1 - smooth(0.82, 1, k));
+      one.petal.scale.set(1.25 * size, 0.4 * size, 0.85 * size);
+    }
+  };
+
+  /** The door is opening for a gift; it waits outside until `letFall`. */
+  const holdGift = () => locket?.gifts.drop('favourite', true);
+  const letFall = () => {
+    if (locket?.gifts.letFall()) landing = LANDS;
+  };
   const spawnBurst = (kind: 'firefly' | 'sampaguita' | 'favourite', reducedMotion: boolean) => {
     if (kind !== 'firefly' && isOpen() && !reducedMotion) {
       // One gift falls once: through the door, and not down onto the ledge as well.
       locket!.gifts.drop(kind);
+      if (kind === 'favourite') landing = LANDS;
       settledFlowers = flowers.length;
       return;
     }
     if (kind === 'sampaguita') {
       sampPulse = 1.2;
+      if (!reducedMotion) shower();
       // The count may have come first and put it there already: let that one fall instead.
       const early = flowers.find((f) => !f.falling && f.age < 0.8 && f === flowers[flowers.length - 1] && settledFlowers < flowers.length);
       // To the left or the right of the window, never down across the pet's face.
@@ -1160,48 +1243,49 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
       return;
     }
     if (kind === 'firefly' && !reducedMotion) {
-      // One more firefly, from where the visitor stands. The lantern flares when it is in.
+      // One more firefly, from where the visitor stands. The lantern answers the press with a soft
+      // glow, and flares when it is in.
+      kick(0.6);
       const rig = buildFireflyBody('#F6F48A', 0.66);
       const side = visitors.length % 2 ? -1 : 1;
       scene.add(rig.group);
       const inside = isOpen();
       if (inside) locket!.gifts.awaitLight();
-      visitors.push({ rig, from: new THREE.Vector3(side * 1.1, -1.9, 3.1), side, age: 0, inside });
+      visitors.push({ rig, from: new THREE.Vector3(side * 1.1, -1.9, 3.1), side, age: 0, inside, trail: newTrail() });
       return;
     }
-    flareBoost = 2;
-    sparks(kind, reducedMotion ? 6 : 16);
+    kick(2);
+    if (!reducedMotion) sparks(kind, 26);
   };
 
+  const sparkColors = {
+    firefly: ['#F1F686', '#FFE37A'].map((c) => new THREE.Color(c)),
+    favourite: ['#F6B16A', '#FFD79A'].map((c) => new THREE.Color(c)),
+  };
   const sparks = (kind: 'firefly' | 'favourite', count: number) => {
-    const tex = kind === 'favourite' ? favGlowTex : fireflyGlowTex;
     for (let i = 0; i < count; i++) {
-      const color =
-        kind === 'favourite' ? '#F6B16A' : i % 2 === 0 ? '#F1F686' : '#FFE37A';
-      const sp = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: tex,
-          color,
-          transparent: true,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
       // From around the shade, but not in front of the photo.
       const a = Math.PI / 2 + 0.75 + ((i + Math.random() * 0.6) / count) * (Math.PI * 2 - 1.5);
-      sp.position.set(Math.cos(a) * 1.12, -0.55, Math.sin(a) * 1.12);
-      const s = kind === 'favourite' ? 0.2 : 0.17 + (i % 3) * 0.025;
-      sp.scale.set(s, s, 1);
-      scene.add(sp);
-      bursts.push({
-        sprite: sp,
-        vx: Math.cos(a) * (0.28 + Math.random() * 0.35),
-        vy: 0.52 + Math.random() * 0.62,
-        vz: Math.sin(a) * 0.25,
-        wobblePhase: Math.random() * Math.PI * 2,
-        baseScale: s,
-        age: 0,
-        life: 1.95,
+      motes.add({
+        at: [Math.cos(a) * 1.14, -0.62 + Math.random() * 1.2, Math.sin(a) * 1.14],
+        way: [Math.cos(a) * (0.2 + Math.random() * 0.4), 0.45 + Math.random() * 0.75, Math.sin(a) * 0.3],
+        size: 0.07 + Math.random() * 0.1,
+        seconds: 1.5 + Math.random() * 1.3,
+        color: sparkColors[kind][i % 2]!,
+      });
+    }
+  };
+  /** A small breath of light where something came in. */
+  const puff = (x: number, y: number, z: number, count: number, kind: 'firefly' | 'favourite' = 'firefly') => {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const speed = 0.12 + Math.random() * 0.3;
+      motes.add({
+        at: [x, y, z],
+        way: [Math.cos(a) * speed, Math.sin(a) * speed + 0.12, Math.sin(a * 2) * 0.12],
+        size: 0.05 + Math.random() * 0.06,
+        seconds: 0.7 + Math.random() * 0.7,
+        color: sparkColors[kind][i % 2]!,
       });
     }
   };
@@ -1256,7 +1340,14 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     // A few always live here; more for a lantern that many have lit.
     innerCount = Math.min(INNER_LIGHTS, 3 + Math.floor(Math.log2(1 + Math.max(0, lights))));
     const total = Math.min(FLOWER_SLOTS, Math.max(0, sampaguita));
-    while (flowers.length > total) dropFlower(flowers[flowers.length - 1]!);
+    while (flowers.length > total) {
+      const last = flowers[flowers.length - 1]!;
+      if (last.falling) {
+        // Taken back in the air: it fades out where it is.
+        flowers.pop();
+        fading.push(last.group);
+      } else dropFlower(last);
+    }
     const more = total - flowers.length;
     for (let i = 0; i < more; i++) makeFlower(placeNear(Math.PI / 2, true), false);
     // A single new one may be the visitor's own, about to be shown falling.
@@ -1346,6 +1437,22 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     const rising = raw >= lastWake;
     if (raw === 0) swayAge = 0;
     else swayAge += dt;
+    /** The waking has just come past this moment. */
+    const reached = (moment: number) => !calm && lastWake < moment && raw >= moment;
+    for (let i = 0; i < COMERS; i++) {
+      if (!reached(arrivalOf(i))) continue;
+      kick(0.45);
+      puff(comers[i]!.side * 1.02, 0.7, 0.55, 8);
+    }
+    if (reached(ALIGHT)) {
+      kick(1.3);
+      sparks('firefly', 34);
+    }
+    if (landing !== null && (landing -= dt) <= 0) {
+      landing = null;
+      kick(1);
+      puff(0, -0.42, 0.95, 16, 'favourite');
+    }
     lastWake = raw;
     lastSpin = spin;
     // The light grows with each firefly that comes in, and is steady at the end.
@@ -1353,7 +1460,8 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     for (let i = 0; i < COMERS; i++) come += smooth(arrivalOf(i) - 0.03, arrivalOf(i) + 0.15, raw) / COMERS;
     const p = smooth(0, 0.5, raw) * 0.22 + come * 0.78;
 
-    flareBoost = Math.max(0, flareBoost - dt * (0.35 + flareBoost * 0.8));
+    flareBoost += (flareGoal - flareBoost) * (1 - Math.exp(-dt * 7));
+    flareGoal = Math.max(0, flareGoal - dt * (0.35 + flareGoal * 0.8));
     sampPulse = Math.max(0, sampPulse - dt * 0.6);
     const breath = calm ? 0 : Math.sin(time * 1.6) * 0.03 * p;
     innerLight.intensity = 0.65 + p * 2.4 + flareBoost * 0.9;
@@ -1364,6 +1472,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     matPetal.emissiveIntensity = 0.16 + p * 0.12 + sampPulse * 0.45;
     paper.uWake.value = p;
     halo.material.opacity = p * (0.42 + breath) + flareBoost * 0.14;
+    halo.scale.setScalar(6.4 * (1 + flareBoost * 0.09));
     // The photo and the words are lit by the same light.
     const lit = 0.8 + 0.2 * p;
     matPhoto.color.setRGB(lit, lit * (0.985 - 0.02 * (1 - p)), lit * (0.95 - 0.05 * (1 - p)));
@@ -1377,16 +1486,19 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
       light.set(Math.sin(t) * 0.96, y, Math.cos(t) * 0.96, here * (0.35 + 0.75 * pulse));
     });
 
-    comers.forEach(({ rig, from, side }, i) => {
-      const k = 1 + (raw - arrivalOf(i)) / 0.34;
+    comers.forEach(({ rig, side, trail }, i) => {
+      const k = 1 + (raw - arrivalOf(i)) / ROUND;
       rig.group.visible = !calm && rising && k > 0 && k < 1;
-      if (rig.group.visible) flyIn(rig, from, side, k, time);
+      if (rig.group.visible) flyIn(rig, (at, out) => out.set(...roundIn(side, i, at)), side, k, time, trail);
+      else trail.last = null;
     });
     for (let i = visitors.length - 1; i >= 0; i--) {
       const v = visitors[i]!;
       v.age += dt;
-      if (v.age < VISIT_SECONDS) {
-        flyIn(v.rig, v.from, v.side, v.age / VISIT_SECONDS, time, v.inside);
+      const seconds = v.inside ? VISIT_SECONDS.inside : VISIT_SECONDS.round;
+      if (v.age < seconds) {
+        const way = (at: number, out: THREE.Vector3) => (v.inside ? wayIn(v.from, v.side, at, out) : out.set(...roundIn(v.side, 0, at)));
+        flyIn(v.rig, way, v.side, v.age / seconds, time, v.trail, v.inside);
         continue;
       }
       scene.remove(v.rig.group);
@@ -1396,10 +1508,20 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
         locket?.gifts.lightIn(...WITHIN(v.side));
         continue;
       }
-      flareBoost = 2;
-      sparks('firefly', 9);
+      kick(2);
+      puff(v.side * 1.02, 0.7, 0.55, 12);
+      sparks('firefly', 26);
     }
+    if (!calm) movePetals(dt);
 
+    for (let i = fading.length - 1; i >= 0; i--) {
+      const group = fading[i]!;
+      const size = calm ? 0 : group.scale.x - dt * 4;
+      group.scale.setScalar(Math.max(0.001, size));
+      if (size > 0) continue;
+      altar.remove(group);
+      fading.splice(i, 1);
+    }
     for (let i = flowers.length - 1; i >= 0; i--) {
       const f = flowers[i]!;
       if (!flowers.includes(f)) continue;
@@ -1540,25 +1662,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
         f.trailB.material.opacity = 0;
       }
     }
-    for (let i = bursts.length - 1; i >= 0; i--) {
-      const b = bursts[i]!;
-      b.age += dt;
-      const wobble = Math.sin(b.age * 7.5 + b.wobblePhase) * 0.22;
-      b.sprite.position.x += (b.vx + wobble) * dt;
-      b.sprite.position.y += b.vy * dt;
-      b.sprite.position.z += b.vz * dt;
-      const tNorm = Math.min(1, b.age / b.life);
-      const fade = Math.pow(1 - tNorm, 1.35);
-      const pulse = 0.78 + 0.22 * Math.sin(b.age * 16 + b.wobblePhase);
-      b.sprite.material.opacity = Math.max(0, fade * pulse);
-      const sc = b.baseScale * (0.55 + 0.55 * fade);
-      b.sprite.scale.set(sc, sc, 1);
-      if (b.age >= b.life) {
-        scene.remove(b.sprite);
-        b.sprite.material.dispose();
-        bursts.splice(i, 1);
-      }
-    }
+    if (!calm) motes.update(dt, (camera.projectionMatrix.elements[5]! * renderer.domElement.height) / 2);
 
     renderer.render(scene, camera);
   };
@@ -1612,6 +1716,9 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
         geometries.add(obj.geometry);
         if (Array.isArray(obj.material)) obj.material.forEach((m) => materials.add(m));
         else materials.add(obj.material);
+      } else if (obj instanceof THREE.Points) {
+        geometries.add(obj.geometry);
+        materials.add(obj.material as THREE.Material);
       } else if (obj instanceof THREE.Sprite) {
         materials.add(obj.material);
       }
@@ -1629,7 +1736,6 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
       wordsTex,
       fireflyGlowTex,
       haloTex,
-      favGlowTex,
       portraitTex,
       plaqueTex,
     ]) {
@@ -1653,6 +1759,8 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     aimAt,
     wordSpot: () => locket && spotOf(isOpen() ? locket.spots.open : locket.spots.shut),
     spawnBurst,
+    holdGift,
+    letFall,
     dispose,
   };
 }

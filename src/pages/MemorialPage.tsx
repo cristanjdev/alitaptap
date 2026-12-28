@@ -17,6 +17,7 @@ import { QrDialog } from '../components/QrDialog.tsx';
 import { ReminderSwitch } from '../components/ReminderSwitch.tsx';
 import { ReportDialog, type ReportRequest } from '../components/ReportDialog.tsx';
 import { useT } from '../i18n.ts';
+import { givenThisHour, rememberGiven, sendGift, type GiftKind } from '../lib/giving.ts';
 import { isSignedIn } from '../lib/account.ts';
 import { goneLine, lifeYears, longDate, plainNumber, relativeDay } from '../lib/format.ts';
 import { lanternBack } from '../lib/lantern-back.ts';
@@ -205,36 +206,33 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
     return () => clearTimeout(timer);
   }, [flare]);
 
-  const light = async () => {
-    setBusy('light');
+  /** The gift is shown as soon as it is pressed; the server's answer comes while it is on its way. */
+  const give = async (kind: GiftKind) => {
+    const already = t(kind === 'light' ? 'memorial.alreadyLit' : 'memorial.alreadyOffered', { name });
+    if (givenThisHour(slug, kind)) {
+      setNotice(already);
+      return;
+    }
+    const counted = kind === 'light' ? 'lights' : kind;
+    const before = counts[counted];
+    const setCount = (count: number) => setCounts((c) => ({ ...c, [counted]: count }));
+    setBusy(kind);
+    setCount(before + 1);
+    (kind === 'light' ? setFlare : kind === 'sampaguita' ? setSampaguitaBurst : setFavouriteBurst)(Date.now());
     try {
-      const result = await api.light(slug);
-      setCounts((c) => ({ ...c, lights: result.lights }));
-      setNotice(result.lit ? t('memorial.lit') : t('memorial.alreadyLit', { name }));
-      if (result.lit) setFlare(Date.now());
+      const { given, count } = await sendGift(slug, kind);
+      rememberGiven(slug, kind);
+      setNotice(given ? t(kind === 'light' ? 'memorial.lit' : 'memorial.offered', { name }) : already);
+      setCount(count);
     } catch (error) {
+      setCount(before);
       setNotice(t(`errors.${errorKey(error)}`));
     } finally {
       setBusy(null);
     }
   };
-
-  const offer = async (offering: OfferingKind) => {
-    setBusy(offering);
-    try {
-      const result = await api.offer(slug, offering);
-      setCounts((c) => ({ ...c, [offering]: result.count }));
-      setNotice(result.offered ? t('memorial.offered', { name }) : t('memorial.alreadyOffered', { name }));
-      if (result.offered) {
-        if (offering === 'sampaguita') setSampaguitaBurst(Date.now());
-        else setFavouriteBurst(Date.now());
-      }
-    } catch (error) {
-      setNotice(t(`errors.${errorKey(error)}`));
-    } finally {
-      setBusy(null);
-    }
-  };
+  const light = () => void give('light');
+  const offer = (offering: OfferingKind) => give(offering);
 
   const share = async () => {
     if (navigator.share) {

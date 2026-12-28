@@ -9,7 +9,10 @@ import type { Favourite, OfferingKind } from '../../shared/types.ts';
  */
 export const FULL = { lights: 160, sampaguita: 60, favourite: 12 } as const;
 
-const DROP_SECONDS = 1.05;
+const DROP_SECONDS = 1.25;
+const HITS = 0.55;
+/** Seconds from letting a thing go until it first touches the floor. */
+export const LANDS = DROP_SECONDS * HITS;
 const SETTLE_SECONDS = 1.7;
 const PETALS = 7;
 const GOLDEN = 2.39996;
@@ -28,8 +31,10 @@ export interface GiftParts {
 export interface LanternGifts {
   group: THREE.Group;
   set: (lights: number, sampaguita: number, favourite: number, thing: Favourite | null) => void;
-  /** One more comes in through the open door and settles with the others. */
-  drop: (kind: OfferingKind) => void;
+  /** One more comes in through the open door and settles with the others; one that waits is not seen yet. */
+  drop: (kind: OfferingKind, waits?: boolean) => void;
+  /** Those that wait may come in now; whether there were any. */
+  letFall: () => boolean;
   /** A new firefly is on its way: it is not inside yet, though it is counted. */
   awaitLight: () => void;
   /** It has come in, here, and flies on from there. */
@@ -250,17 +255,17 @@ export function buildGifts(parts: GiftParts, dishAt: THREE.Vector3, thingsAt: TH
   let thingBeds: Place[] = [];
   let pieces: THREE.InstancedMesh[] = [];
   const thingShadows = many(shadowGeo, shadowMat, FULL.favourite, things);
-  const placeThing = (i: number, dx: number, dy: number, dz: number, roll: number) => {
+  const placeThing = (i: number, dx: number, dy: number, dz: number, roll: number, size: number) => {
     const bed = thingBeds[i]!;
     at.position.set(bed.x + dx, bed.y + dy, bed.z + dz);
     at.rotation.set(roll, bed.turn, 0);
-    at.scale.setScalar(1);
+    at.scale.setScalar(size);
     at.updateMatrix();
     for (const mesh of pieces) mesh.setMatrixAt(i, at.matrix);
     // On the floor below it, fainter by being smaller the higher it is.
     at.position.set(bed.x + dx, 0.004, bed.z + dz + 0.006);
     at.rotation.set(0, 0, 0);
-    at.scale.setScalar(bed.y > 0.01 ? 0.0001 : 0.27 * Math.max(0.2, 1 - dy));
+    at.scale.setScalar(bed.y > 0.01 || size < 1 ? 0.0001 : 0.27 * Math.max(0.2, 1 - dy));
     at.updateMatrix();
     thingShadows.setMatrixAt(i, at.matrix);
   };
@@ -345,7 +350,7 @@ export function buildGifts(parts: GiftParts, dishAt: THREE.Vector3, thingsAt: TH
 
   // ---- How many of each ----
   let counts = { lights: 0, sampaguita: 0, favourite: 0 };
-  let falling: { kind: OfferingKind; age: number }[] = [];
+  let falling: { kind: OfferingKind; age: number; waits: boolean }[] = [];
   let shown = 0;
   let coming = 0;
   let newcomers: { fly: number; age: number; from: THREE.Vector3 }[] = [];
@@ -361,7 +366,7 @@ export function buildGifts(parts: GiftParts, dishAt: THREE.Vector3, thingsAt: TH
   set(0, 0, 0, null);
 
   const update: LanternGifts['update'] = (light, time, dt, calm) => {
-    falling = calm ? [] : falling.filter((one) => (one.age += dt / DROP_SECONDS) < 1);
+    falling = calm ? [] : falling.filter((one) => one.waits || (one.age += dt / DROP_SECONDS) < 1);
 
     const flowers = Math.min(FULL.sampaguita, counts.sampaguita);
     const flowersFalling = falling.filter((one) => one.kind === 'sampaguita');
@@ -383,12 +388,14 @@ export function buildGifts(parts: GiftParts, dishAt: THREE.Vector3, thingsAt: TH
     if (kept !== laidThings || thingsFalling.length) {
       for (const mesh of [...pieces, thingShadows]) mesh.count = kept;
       for (let i = 0; i < kept; i++) {
-        const k = thingsFalling[i - (kept - thingsFalling.length)]?.age ?? 1;
-        // Falls, then one small bounce.
-        const drop = k < 0.62 ? 1 - (k / 0.62) ** 2 : 0;
-        const hop = k >= 0.62 ? Math.sin(((k - 0.62) / 0.38) * Math.PI) * 0.045 : 0;
-        const over = 1 - Math.min(1, k / 0.62);
-        placeThing(i, -0.25 * over, drop * 0.9 + hop, 0.6 * over, over * 2.4);
+        const one = thingsFalling[i - (kept - thingsFalling.length)];
+        const k = one?.age ?? 1;
+        // Falls, then two bounces, the second a small one, rolling a little as it goes.
+        const over = 1 - Math.min(1, k / HITS);
+        const drop = k < HITS ? 1 - (k / HITS) ** 2 : 0;
+        const bounce = (from: number, to: number, high: number) => (k > from && k < to ? Math.sin(((k - from) / (to - from)) * Math.PI) * high : 0);
+        const rolls = over * 2.4 + Math.max(0, 1 - (k - HITS) / (1 - HITS)) * (k >= HITS ? 0.35 : 0);
+        placeThing(i, -0.25 * over, drop * 0.9 + bounce(HITS, 0.84, 0.075) + bounce(0.84, 1, 0.018), 0.6 * over, k < HITS ? over * 2.05 + 0.35 : rolls, one?.waits ? 0.0001 : 1);
       }
       for (const mesh of [...pieces, thingShadows]) mesh.instanceMatrix.needsUpdate = true;
       laidThings = thingsFalling.length ? -1 : kept;
@@ -448,7 +455,12 @@ export function buildGifts(parts: GiftParts, dishAt: THREE.Vector3, thingsAt: TH
   return {
     group,
     set,
-    drop: (kind) => falling.push({ kind, age: 0 }),
+    drop: (kind, waits = false) => falling.push({ kind, age: 0, waits }),
+    letFall: () => {
+      const any = falling.some((one) => one.waits);
+      for (const one of falling) one.waits = false;
+      return any;
+    },
     awaitLight: () => {
       coming += 1;
     },
@@ -461,7 +473,7 @@ export function buildGifts(parts: GiftParts, dishAt: THREE.Vector3, thingsAt: TH
       newcomers.push({ fly: now - 1, age: 0, from: new THREE.Vector3(x, y, z) });
     },
     settle: () => {
-      falling = [];
+      falling = falling.filter((one) => one.waits);
       newcomers = [];
       shown = lightsNow();
     },

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { memorialPath } from '../../shared/paths.ts';
 import { placeName } from '../../shared/places.ts';
@@ -7,7 +7,7 @@ import { api } from '../api.ts';
 import { useT } from '../i18n.ts';
 import { lifeYears, longDate } from '../lib/format.ts';
 import { lanternBack } from '../lib/lantern-back.ts';
-import { lanternFacts } from '../lib/lantern-facts.ts';
+import { petSentence } from '../lib/pet-sentence.ts';
 import { portraitUrl } from '../lib/portrait.ts';
 import type { CloseupHolder } from '../park/closeup.ts';
 import { ASIDE, type Insets, type LanternFlight } from '../park/lantern-flight.ts';
@@ -34,6 +34,106 @@ const FADE_MS = 200;
 const LOWER_MS = 480;
 /** How long the note above the buttons stays. */
 const NOTE_MS = 5000;
+/** A story of up to this many letters is written larger, so that it doesn't look lost. */
+const SHORT_STORY = 90;
+/** A date or a name longer than this may break into two lines. */
+const WHOLE_LETTERS = 26;
+/** How tall a story is before "Read More": as many lines as the styles give it, or fewer. */
+function closedHeight(story: HTMLElement): number {
+  const style = getComputedStyle(story);
+  const lines = parseFloat(style.lineHeight) * parseFloat(style.getPropertyValue('--lines'));
+  const whole = (story.firstElementChild as HTMLElement).offsetHeight;
+  return lines > 0 && whole > lines + 2 ? Math.round(lines) : whole;
+}
+
+/** The styles put the story in quotation marks; a family that typed its own doesn't get two pairs. */
+const withoutQuotes = (text: string) => text.trim().replace(/^["“]([^"“”]+)["”]$/, '$1');
+
+/** The family's words. A story too long for its place ends in a fade, and "Read More" opens it there. */
+function LanternStory({ text, open, reachable, onToggle }: {
+  text: string;
+  open: boolean;
+  /** The words are on the screen, so the button can be reached. */
+  reachable: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useT();
+  const boxRef = useRef<HTMLParagraphElement>(null);
+  const [size, setSize] = useState({ closed: 0, opened: 0, whole: 0 });
+  const [atEnd, setAtEnd] = useState(false);
+  const [atTop, setAtTop] = useState(true);
+
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    const words = box?.firstElementChild as HTMLElement | null;
+    if (!box || !words) return;
+    const measure = () => {
+      const whole = words.offsetHeight;
+      const most = parseFloat(getComputedStyle(box).maxHeight);
+      const next = { closed: closedHeight(box), opened: most > 0 ? Math.min(whole, Math.floor(most)) : whole, whole };
+      setSize((prev) => (prev.closed === next.closed && prev.opened === next.opened && prev.whole === next.whole ? prev : next));
+    };
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(words);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [text]);
+
+  useEffect(() => {
+    if (!open) boxRef.current?.scrollTo?.({ top: 0 });
+    setAtEnd(false);
+    setAtTop(true);
+  }, [open]);
+
+  const cut = size.whole > size.closed;
+  const scrolls = open && size.whole > size.opened;
+  return (
+    <div className="full-shrine-story">
+      <p
+        ref={boxRef}
+        id="full-shrine-story"
+        className={[
+          'full-shrine-quote',
+          text.length <= SHORT_STORY && 'is-short',
+          cut && (open ? scrolls && !atEnd : true) && 'is-cut',
+          scrolls && 'scrolls',
+          scrolls && !atTop && 'is-under',
+        ].filter(Boolean).join(' ')}
+        style={cut ? { height: open ? size.opened : size.closed } : undefined}
+        tabIndex={scrolls && reachable ? 0 : undefined}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (!open) return;
+          setAtTop(el.scrollTop <= 4);
+          setAtEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 4);
+        }}
+      >
+        <span>
+          {withoutQuotes(text).split(/\s*\n\s*/).filter(Boolean).map((paragraph, i) => (
+            <span key={i}>{paragraph}</span>
+          ))}
+        </span>
+      </p>
+      {cut && (
+        <button
+          type="button"
+          className="full-shrine-more"
+          aria-expanded={open}
+          aria-controls="full-shrine-story"
+          tabIndex={reachable ? undefined : -1}
+          onClick={onToggle}
+        >
+          {open ? t('park.showLess') : t('park.readMore')}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** The words wait this long for the pet's story, then show without it. */
 const WORDS_WAIT_MS = 1500;
 /** If the park never gets there (it is still loading, or its 3D failed), open anyway. */
@@ -54,6 +154,8 @@ export interface ParkLanternFullViewProps {
   /** The close-up hides the park completely, or no longer does. */
   onCovered: (covered: boolean) => void;
   notice: string;
+  /** When the same notice was given once more. */
+  noticeAt: number;
   busyOffering: 'light' | OfferingKind | null;
   flare: Flare | null;
   sampaguitaBurst: Flare | null;
@@ -69,10 +171,21 @@ export interface ParkLanternFullViewProps {
 const COUNT = new Intl.NumberFormat('en', { notation: 'compact' });
 
 /** What is on a button of the ledge: the icon, the label, and how many. */
-function DockFace({ icon, label, count = 0, iconLast = false }: { icon: IconName; label: string; count?: number; iconLast?: boolean }) {
+function DockFace({ icon, label, count = 0, given = 0, iconLast = false }: {
+  icon: IconName;
+  label: string;
+  count?: number;
+  /** When it was last given: the icon answers once. */
+  given?: number;
+  iconLast?: boolean;
+}) {
   return (
     <>
-      {!iconLast && <Icon name={icon} size={20} />}
+      {!iconLast && (
+        <span key={given} className={given ? `full-shrine-dock-icon is-given ${icon}` : 'full-shrine-dock-icon'}>
+          <Icon name={icon} size={20} />
+        </span>
+      )}
       <span>{label}</span>
       {count > 0 && (
         <span key={count} className="full-shrine-count">
@@ -97,6 +210,7 @@ export function ParkLanternFullView({
   onExited,
   onCovered,
   notice,
+  noticeAt,
   busyOffering,
   flare,
   sampaguitaBurst,
@@ -108,7 +222,6 @@ export function ParkLanternFullView({
   onOffer,
 }: ParkLanternFullViewProps) {
   const { t, lang } = useT();
-  const [lanternMode, setLanternMode] = useState<'3d' | 'photo'>('3d');
   const [stageWebglFailed, setStageWebglFailed] = useState(false);
   const [phase, setPhase] = useState<Phase>('approach');
   const [awake, setAwake] = useState(reducedMotion);
@@ -131,12 +244,14 @@ export function ParkLanternFullView({
   const [dockHidden, setDockHidden] = useState(false);
   const [messagesOpen, setMessagesOpen] = useState(false);
   const [near, setNear] = useState(false);
+  const [storyOpen, setStoryOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   /** The lantern's door is open, with what people left inside. */
   const [doorOpen, setDoorOpen] = useState(false);
   const topBarRef = useRef<HTMLElement>(null);
   const bottomBarRef = useRef<HTMLDivElement>(null);
   const wordsRef = useRef<HTMLDivElement>(null);
+  const wordsAwayRef = useRef(false);
   const [safeInsets, setSafeInsets] = useState<Insets>({ top: 120, bottom: 144, aside: 0 });
 
   // Send the park's camera to this lantern, and after stepping to another pet, to that one.
@@ -205,7 +320,10 @@ export function ParkLanternFullView({
       const topEl = topBarRef.current;
       const bottomEl = bottomBarRef.current;
       // Measure top content height (excluding soft fade-out bottom padding)
-      const topH = topEl ? Math.max(0, Math.round(topEl.getBoundingClientRect().height) - 10) : 120;
+      // and what "Read More" opened: that lies over the lantern, which stays where it is.
+      const story = topEl?.querySelector<HTMLElement>('.full-shrine-quote');
+      const opened = story ? Math.max(0, story.offsetHeight - closedHeight(story)) : 0;
+      const topH = topEl ? Math.max(0, Math.round(topEl.getBoundingClientRect().height - opened) - 10) : 120;
       const bottomH = dockHidden
         ? 44
         : bottomEl
@@ -237,12 +355,12 @@ export function ParkLanternFullView({
   useEffect(() => {
     if (shownSlug.current === lantern.slug) return;
     shownSlug.current = lantern.slug;
-    setLanternMode('3d');
     setAwake(true);
     setReplaySignal(0);
     setTurnSignal(0);
     setZoomCommand(null);
     setMessagesOpen(false);
+    setStoryOpen(false);
     setCopied(false);
     setDoorOpen(false);
   }, [lantern.slug]);
@@ -261,6 +379,7 @@ export function ParkLanternFullView({
         event.stopPropagation();
         if (messagesOpen) setMessagesOpen(false);
         else if (doorOpen) setDoorOpen(false);
+        else if (storyOpen && !wordsAwayRef.current) setStoryOpen(false);
         else onClose();
       } else if (phaseRef.current !== 'open' || !coveredRef.current) {
         return;
@@ -288,15 +407,14 @@ export function ParkLanternFullView({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [canStep, doorOpen, messagesOpen, onClose, onStep]);
+  }, [canStep, doorOpen, messagesOpen, onClose, onStep, storyOpen]);
 
   const loaded = details && details.slug === lantern.slug ? details : null;
   const source = loaded ?? lantern;
-  const facts = lanternFacts(source, t, lang);
+  const sentence = petSentence(source, t, lang);
   const yearsText = lifeYears(source, lang);
   const kindLabel = loaded?.breed?.trim() || t(`species.${lantern.species}`);
   const placeLabel = placeName(loaded?.place) ?? park;
-  const metaLine = [kindLabel, yearsText, placeLabel].filter(Boolean).join(' · ');
   const passingLabel = t(`memorial.deathWording.${loaded?.deathWording ?? 'passed_away'}`);
   const passingDate = source.passed
     ? longDate(source.passed, lang)
@@ -313,8 +431,8 @@ export function ParkLanternFullView({
 
   const photoUrl = loaded?.photo?.sensitive ? null : (loaded?.photo?.large ?? lantern.photo);
   const fallbackPortrait = portraitUrl(lantern.species, lantern.slug);
-  const canShow3d = quality.webgl2 && !stageWebglFailed && !loaded?.photo?.sensitive;
-  const show3d = lanternMode === '3d' && canShow3d;
+  // Where the lantern can't be drawn, the photo stands in for it.
+  const show3d = quality.webgl2 && !stageWebglFailed && !loaded?.photo?.sensitive;
 
   const stageFlareAt = flare?.slug === lantern.slug ? flare.at : 0;
   const stageSampaguitaAt = sampaguitaBurst?.slug === lantern.slug ? sampaguitaBurst.at : 0;
@@ -367,6 +485,7 @@ export function ParkLanternFullView({
     return () => window.clearTimeout(timer);
   }, [lantern.slug]);
   const wordsAway = isNear || messagesOpen || (!loaded && waited !== lantern.slug);
+  wordsAwayRef.current = wordsAway;
 
   // One note above the buttons, for a moment: how to open the lantern at first, then the answer to
   // what was pressed. While an offering is on its way the note goes, and doesn't change its words.
@@ -390,7 +509,7 @@ export function ParkLanternFullView({
     setNoteShown(true);
     const timer = window.setTimeout(() => setNoteShown(false), NOTE_MS);
     return () => window.clearTimeout(timer);
-  }, [phase, busyOffering, note]);
+  }, [phase, busyOffering, note, noticeAt]);
 
   return (
     <div
@@ -432,7 +551,6 @@ export function ParkLanternFullView({
               ariaLabel={t('memorial.lanternStage.label', { name: lantern.name })}
               replayLabel={t('memorial.lanternStage.replay')}
               turnLabel={t('memorial.lanternStage.turn')}
-              photoViewLabel={t('memorial.lanternStage.photoView')}
               dragHint={t('memorial.lanternStage.dragHint')}
               hideControls
               hideHint
@@ -446,7 +564,6 @@ export function ParkLanternFullView({
               zoomCommand={zoomCommand}
               safeInsets={stageInsets}
               onFallback={() => setStageWebglFailed(true)}
-              onShowPhoto={() => setLanternMode('photo')}
               onNear={setNear}
             />
           </Suspense>
@@ -456,7 +573,7 @@ export function ParkLanternFullView({
       </div>
 
       {/* Top atmospheric scrim & header */}
-      <header ref={topBarRef} className="full-shrine-top">
+      <header ref={topBarRef} className={storyOpen ? 'full-shrine-top story-open' : 'full-shrine-top'}>
         <div className="full-shrine-top-left">
           <button type="button" className="full-shrine-back" onClick={onClose}>
             <Icon name="back" size={18} />
@@ -471,31 +588,32 @@ export function ParkLanternFullView({
           >
             {lantern.name}
           </h2>
-          {metaLine && (
-            <p className={todayKinds.length > 0 ? 'full-shrine-meta has-today' : 'full-shrine-meta'}>
-              {todayKinds.length > 0 && (
-                <span className="full-shrine-today-pill">
-                  <GoldDot />
-                  <span>{t('dates.petDate', { name: lantern.name, date: t(`dates.${todayKinds[0]!}`) })}</span>
-                </span>
-              )}
-              <span className="full-shrine-line">{metaLine}</span>
+          {todayKinds.length > 0 && (
+            <p className="full-shrine-meta">
+              <span className="full-shrine-today-pill">
+                <GoldDot />
+                <span>{t('dates.petDate', { name: lantern.name, date: t(`dates.${todayKinds[0]!}`) })}</span>
+              </span>
             </p>
           )}
-          {loaded?.story && <p className="full-shrine-quote">{loaded.story}</p>}
-          <dl className="full-shrine-facts" style={{ '--facts': facts.length } as CSSProperties}>
-            {facts.map((fact) => (
-              <div key={fact.label}>
-                <dt>
-                  <Icon name={fact.icon} size={20} />
-                  <span className="full-shrine-fact-label">
-                    <span>{fact.label}</span>
-                  </span>
-                </dt>
-                <dd>{fact.value}</dd>
-              </div>
-            ))}
-          </dl>
+          <p className={loaded?.story ? 'full-shrine-words has-story' : 'full-shrine-words'}>
+            {sentence.map((part, i) =>
+              part.gold ? (
+                <strong key={i} className={part.text.length <= WHOLE_LETTERS ? 'is-whole' : undefined}>{part.text}</strong>
+              ) : (
+                part.text
+              ),
+            )}
+          </p>
+          {loaded?.story && (
+            <LanternStory
+              key={lantern.slug}
+              text={loaded.story}
+              open={storyOpen}
+              reachable={!wordsAway}
+              onToggle={() => setStoryOpen((value) => !value)}
+            />
+          )}
         </div>
 
         <div className="full-shrine-top-right">
@@ -505,32 +623,34 @@ export function ParkLanternFullView({
                 type="button"
                 className="full-shrine-icon-btn"
                 aria-label={t('home.zoomOut')}
-                title={t('home.zoomOut')}
+                data-tip={t('home.zoomOut')}
                 onClick={() => triggerZoom(-1)}
               >
-                <span aria-hidden="true">−</span>
+                <Icon name="minus" size={20} />
               </button>
               <button
                 type="button"
                 className="full-shrine-icon-btn"
                 aria-label={t('home.zoomIn')}
-                title={t('home.zoomIn')}
+                data-tip={t('home.zoomIn')}
                 onClick={() => triggerZoom(1)}
               >
-                <span aria-hidden="true">+</span>
+                <Icon name="plus" size={20} />
               </button>
               <button
                 type="button"
                 className="full-shrine-icon-btn"
                 aria-label={t('memorial.lanternStage.replay')}
-                title={t('memorial.lanternStage.replay')}
+                data-tip={t('memorial.lanternStage.replay')}
                 onClick={() => {
                   setDoorOpen(false);
                   setAwake(true);
                   setReplaySignal((n) => n + 1);
                 }}
               >
-                <span aria-hidden="true">↻</span>
+                <span key={replaySignal} className={replaySignal ? 'full-shrine-turn is-turning' : 'full-shrine-turn'}>
+                  <Icon name="replay" size={20} />
+                </span>
               </button>
               <button
                 type="button"
@@ -540,18 +660,6 @@ export function ParkLanternFullView({
                 {t('memorial.lanternStage.turn')}
               </button>
             </>
-          )}
-          {canShow3d && (
-            <button
-              type="button"
-              className="full-shrine-pill-btn"
-              onClick={() => {
-                setDoorOpen(false);
-                setLanternMode((m) => (m === '3d' ? 'photo' : '3d'));
-              }}
-            >
-              {show3d ? t('memorial.lanternStage.photoView') : t('memorial.lanternStage.lanternView')}
-            </button>
           )}
         </div>
       </header>
@@ -565,7 +673,7 @@ export function ParkLanternFullView({
             aria-label={t('park.previousLantern')}
             onClick={() => onStep(-1)}
           >
-            <Icon name="chevron-left" size={20} />
+            <Icon name="chevron-left" size={28} />
           </button>
           <button
             type="button"
@@ -573,7 +681,7 @@ export function ParkLanternFullView({
             aria-label={t('park.nextLantern')}
             onClick={() => onStep(1)}
           >
-            <Icon name="chevron-right" size={20} />
+            <Icon name="chevron-right" size={28} />
           </button>
         </>
       )}
@@ -639,7 +747,6 @@ export function ParkLanternFullView({
             className="full-shrine-drawer-tab"
             aria-expanded={!dockHidden}
             aria-label={dockHidden ? t('park.showDock') : t('park.hideDock')}
-            title={dockHidden ? t('park.showDock') : t('park.hideDock')}
             onClick={() => {
               setDockHidden((h) => !h);
               setMessagesOpen(false);
@@ -665,7 +772,7 @@ export function ParkLanternFullView({
                 aria-label={t('park.lightFor', { name: lantern.name })}
                 onClick={() => onLight(lantern)}
               >
-                <DockFace icon="light" label={t('memorial.light')} count={loaded?.counts.lights} />
+                <DockFace icon="light" label={t('memorial.light')} count={loaded?.counts.lights} given={stageFlareAt} />
               </button>
 
               <button
@@ -676,7 +783,7 @@ export function ParkLanternFullView({
                 aria-label={t('memorial.leaveSampaguita', { name: lantern.name })}
                 onClick={() => onOffer(lantern, 'sampaguita')}
               >
-                <DockFace icon="sampaguita" label={t('memorial.sampaguita')} count={loaded?.counts.sampaguita} />
+                <DockFace icon="sampaguita" label={t('memorial.sampaguita')} count={loaded?.counts.sampaguita} given={stageSampaguitaAt} />
               </button>
 
               <button
@@ -687,7 +794,7 @@ export function ParkLanternFullView({
                 aria-label={t('memorial.leaveFavourite', { name: lantern.name, thing: favouriteActionThing })}
                 onClick={() => onOffer(lantern, 'favourite')}
               >
-                <DockFace icon="favourite" label={t('memorial.favourite')} count={loaded?.counts.favourite} />
+                <DockFace icon="favourite" label={t('memorial.favourite')} count={loaded?.counts.favourite} given={stageFavouriteAt} />
               </button>
 
               <button

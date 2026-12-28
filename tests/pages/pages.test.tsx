@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { draw, signedIn } from './render.ts';
-import type { Lantern } from '../../shared/types.ts';
+import type { DateKind, DatesTodayItem } from '../../shared/types.ts';
 import { Header } from '../../src/components/Header.tsx';
 import { ParkKeys, ParkSheet, ParkSign } from '../../src/components/ParkSign.tsx';
 import AccountPage from '../../src/pages/AccountPage.tsx';
@@ -87,27 +87,45 @@ describe('pages, as they first appear', () => {
 });
 
 describe("the park's sign", () => {
-  const pet = (name: string, born: number): Lantern =>
-    ({ slug: `${name.toLowerCase()}-b3sw5h`, name, species: 'aspin', photo: null, born: null, passed: null, bornYear: born, passedYear: 2026 }) as unknown as Lantern;
+  const pet = (name: string, kind: DateKind): DatesTodayItem =>
+    ({ slug: `${name.toLowerCase()}-b3sw5h`, name, species: 'aspin', place: 'sulu', photo: null, kinds: [kind] });
   const nothing = () => undefined;
-  const sign = { title: 'Mindanao Island Park', empty: 'No lanterns here yet.', onWalk: nothing, onList: nothing, children: null };
-  const pets = [pet('Tisoy', 2019), pet('Bantay', 2014)];
+  const sign = { title: 'Mindanao Island Park', empty: null, onWalk: nothing, onList: nothing, children: null };
+  const pets = [pet('Tisoy', 'fortieth_day'), pet('Bantay', 'birthday')];
+  const EMPTY = 'No lanterns here yet.';
 
-  it('has a way to walk to each of the nearest pets, nearest at the top, and to see them all', () => {
-    const html = draw(() => <ParkSign {...sign} id="s" pets={pets} away={false} onPoint={nothing} />);
+  it('has a way to walk to each pet remembered today, and to see them all', () => {
+    const html = draw(() => <ParkSign {...sign} id="s" today={pets} away={false} onPoint={nothing} />);
     expect(html).toContain("Walk there to Bantay's lantern");
     // Pointed at, a photo says the name and "Walk there", and nothing else.
     expect(html).toMatch(/park-sign-plate"><strong>Bantay<\/strong><span class="park-sign-go">Walk there<svg/);
     expect(html).toMatch(/data-place="1"[^>]*>.*?Tisoy's lantern/);
     expect(html).not.toMatch(/\d+ trees?/);
+    expect(html).toContain('>Dates Today<');
     expect(html).toContain('See all');
     expect(html).not.toContain('No lanterns here yet.');
   });
 
+  it('hangs three photos at most, and on a phone says what each is remembered for', () => {
+    const many = [...pets, pet('Luna', 'birthday'), pet('Muning', 'undas')];
+    expect(draw(() => <ParkSign {...sign} id="s" today={many} away={false} onPoint={nothing} />)).not.toContain('Muning');
+    const phone = draw(() => <ParkSheet {...sign} id="s" today={many} hint={null} open onClose={nothing} />);
+    expect(phone).toMatch(/<strong>Tisoy<\/strong><span class="park-sheet-kind">40th day</);
+    expect(phone).not.toContain('Muning');
+  });
+
+  it('says so on a day without dates, and nothing before it knows', () => {
+    const none = draw(() => <ParkSign {...sign} id="s" today={[]} away={false} onPoint={nothing} />);
+    expect(none).toContain('>No Dates Today<');
+    expect(none).toContain('See all');
+    expect(none).not.toContain('No lanterns here yet.');
+    expect(draw(() => <ParkSheet {...sign} id="s" today={null} hint={null} open onClose={nothing} />)).not.toContain('Dates Today');
+  });
+
   it('offers to make a memorial in a park without lanterns, on a phone too', () => {
     for (const html of [
-      draw(() => <ParkSign {...sign} id="s" pets={[]} away={false} onPoint={nothing} />),
-      draw(() => <ParkSheet {...sign} id="s" pets={[]} hint={null} open onClose={nothing} />),
+      draw(() => <ParkSign {...sign} empty={EMPTY} id="s" today={[]} away={false} onPoint={nothing} />),
+      draw(() => <ParkSheet {...sign} empty={EMPTY} id="s" today={[]} hint={null} open onClose={nothing} />),
     ]) {
       expect(html).toContain('No lanterns here yet.');
       expect(html).toContain('href="/make"');

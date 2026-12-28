@@ -1,7 +1,6 @@
 import type { TFunction } from 'i18next';
 import { describe, expect, it, vi } from 'vitest';
 import { lanternBack, lifeMarks } from '../src/lib/lantern-back.ts';
-import { lanternFacts } from '../src/lib/lantern-facts.ts';
 import { BACK_TILES, NEAR_BACKS, shareTiles } from '../src/park/back-sheet.ts';
 import { middleWidth } from '../src/park/lantern-words.ts';
 
@@ -74,23 +73,5 @@ describe('the backs of the lanterns in the park', () => {
     expect(owners[taken!]).toBe(7);
     expect(owners).not.toContain(100);
     expect(owners.indexOf(110)).toBe(kept);
-  });
-});
-
-describe('the labelled row beside an open lantern', () => {
-  const pet = { ...none, species: 'dog' as const, born: '2014-03-12', passed: '2026-11-03' };
-
-  it('says everything the family gave, in one order', () => {
-    const facts = lanternFacts({ ...pet, breed: 'Aspin', place: 'cebu', deathWording: 'rainbow_bridge' }, t, 'en');
-    expect(facts.map((fact) => fact.label)).toEqual(['make.about.breed', 'make.about.born', 'park.rainbowBridge', 'park.from']);
-    expect(facts.map((fact) => fact.value)).toEqual(['Aspin', expect.stringContaining('2014'), expect.stringContaining('2026'), 'Cebu']);
-  });
-
-  it('leaves out what is not known, and "All islands", which is a park', () => {
-    const facts = lanternFacts({ ...none, species: 'dog', born: null, passed: null, passedYear: 2026, place: 'all-islands', deathWording: 'missing' }, t, 'en');
-    expect(facts).toEqual([
-      { icon: 'paw', label: 'make.save.kind', value: 'species.dog' },
-      { icon: 'calendar', label: 'make.about.goneShort.missing', value: '2026' },
-    ]);
   });
 });

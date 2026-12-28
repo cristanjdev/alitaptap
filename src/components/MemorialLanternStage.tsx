@@ -11,8 +11,14 @@ const MIN_ZOOM = 0.48;
 const MAX_ZOOM = 1.85;
 const ZOOM_STEP = 1.22;
 /** Seconds the light takes to wake, and to sink again on the way out. */
-const WAKE_SECONDS = 3.2;
+const WAKE_SECONDS = 4.2;
 const SLEEP_SECONDS = 0.42;
+/** Played again, the light goes out slowly first. */
+const DIM_SECONDS = 0.9;
+/** How long the lantern stays open by itself, to show the gift that fell in. */
+const SHOW_GIFT = 2.4;
+/** The door is far enough open for a gift to come in. */
+const DOOR_CLEAR = 0.6;
 /** Seconds the lantern turns to bring the next pet round. */
 const CHANGE_SECONDS = 0.8;
 const HALF_TURN = Math.PI;
@@ -65,7 +71,7 @@ export interface MemorialLanternStageProps {
   ariaLabel: string;
   replayLabel: string;
   turnLabel: string;
-  photoViewLabel: string;
+  photoViewLabel?: string;
   dragHint: string;
   zoomInLabel?: string;
   zoomOutLabel?: string;
@@ -87,7 +93,8 @@ export interface MemorialLanternStageProps {
   zoomCommand?: { dir: -1 | 0 | 1; at: number } | null;
   safeInsets?: Insets;
   onFallback: () => void;
-  onShowPhoto: () => void;
+  /** Without it there is no Photo button. */
+  onShowPhoto?: () => void;
   /** The lantern has come so near that it reaches past its usual place, or has gone back. */
   onNear?: (near: boolean) => void;
 }
@@ -251,6 +258,10 @@ export default function MemorialLanternStage({
       wakeTimer = null;
     };
     if (!reducedMotionRef.current && !held) wakeIn(280);
+    /** Going out, to wake again. */
+    let again = false;
+    /** The door has opened by itself for a gift: whether it is in, and for how long. */
+    let giving: { fell: boolean; age: number } | null = null;
 
     // The turn on its string, a little springy, coming to rest on the photo or on the words.
     let spin = 0;
@@ -305,6 +316,7 @@ export default function MemorialLanternStage({
     controlsRef.current = {
       setAwake(next) {
         stopWakeTimer();
+        again = false;
         targetWake = next ? 1 : 0;
         if (reducedMotionRef.current) wake = targetWake;
       },
@@ -324,6 +336,7 @@ export default function MemorialLanternStage({
       leave() {
         leavingNow = true;
         turnAfter = false;
+        again = false;
         stopWakeTimer();
         targetWake = 0;
         dragging = false;
@@ -347,10 +360,11 @@ export default function MemorialLanternStage({
         }
       },
       replay() {
-        wake = 0;
-        targetWake = 0;
         recentre();
-        wakeIn(200);
+        if (reducedMotionRef.current) return;
+        stopWakeTimer();
+        targetWake = 0;
+        again = true;
       },
       zoomBy(dir: -1 | 0 | 1) {
         if (dir === 0) targetZoom = 1;
@@ -358,7 +372,18 @@ export default function MemorialLanternStage({
         else targetZoom = clampZoom(targetZoom / ZOOM_STEP);
         if (reducedMotionRef.current) Object.assign(zoom, { at: targetZoom, speed: 0 });
       },
-      burst: (kind) => controller.spawnBurst(kind, reducedMotionRef.current),
+      burst(kind) {
+        const shut = openRef.current === false && controller.doorShare() < DOOR_CLEAR;
+        if (kind !== 'favourite' || !shut || reducedMotionRef.current || change || leavingNow || targetWake === 0) {
+          controller.spawnBurst(kind, reducedMotionRef.current);
+          return;
+        }
+        // It belongs inside, so the lantern opens for it, shows it, and closes again.
+        comeToRest(nearestFront(spin));
+        targetZoom = 1;
+        controller.holdGift();
+        giving = { fell: false, age: 0 };
+      },
       setSafeInsets: (insets) => controller.setSafeInsets(insets),
     };
 
@@ -401,6 +426,11 @@ export default function MemorialLanternStage({
       // The words are in front: the photo first.
       if (!openRef.current && Math.round(restSpin / HALF_TURN) % 2 !== 0) return;
       toggledAt = e.timeStamp;
+      if (giving) {
+        // Tapped while it shows the gift: it closes at once.
+        if (giving.fell) giving = null;
+        return;
+      }
       onOpenRef.current?.(!openRef.current);
     };
 
@@ -517,7 +547,11 @@ export default function MemorialLanternStage({
       const calm = reducedMotionRef.current;
 
       const toWake = targetWake - wake;
-      wake += calm ? toWake : Math.max(-dt / SLEEP_SECONDS, Math.min(dt / WAKE_SECONDS, toWake));
+      wake += calm ? toWake : Math.max(-dt / (again ? DIM_SECONDS : SLEEP_SECONDS), Math.min(dt / WAKE_SECONDS, toWake));
+      if (again && wake === 0) {
+        again = false;
+        wakeIn(260);
+      }
 
       // The door shuts before the lantern turns away or sinks back into the park.
       const share = controller.doorShare();
@@ -577,8 +611,18 @@ export default function MemorialLanternStage({
       if (openRef.current !== undefined) {
         aim = pointer && !leavingNow && !change ? controller.aimAt(pointer.x, pointer.y) : null;
         aimed = aim && !dragging ? aimed + dt : 0;
+        if (giving && (leavingNow || change || openRef.current)) {
+          controller.letFall();
+          giving = null;
+        }
+        if (giving) {
+          if (!giving.fell && share > DOOR_CLEAR) {
+            giving.fell = true;
+            controller.letFall();
+          } else if (giving.fell && (giving.age += dt) > SHOW_GIFT) giving = null;
+        }
         if (leavingNow || change) door = 'shut';
-        else if (openRef.current) door = inFront || share > 0.1 ? 'open' : 'shut';
+        else if (openRef.current || giving) door = inFront || share > 0.1 ? 'open' : 'shut';
         else if (aimed > AJAR_AFTER && inFront && wake > 0.6) door = 'ajar';
         const cursor = aim && (openRef.current || inFront) ? 'pointer' : '';
         if (wrap.style.cursor !== cursor) wrap.style.cursor = cursor;
@@ -717,9 +761,11 @@ export default function MemorialLanternStage({
             <button type="button" className="lantern-hud-btn" onClick={() => controlsRef.current?.turnOver()}>
               {turnLabel}
             </button>
-            <button type="button" className="lantern-hud-btn" onClick={onShowPhoto}>
-              {photoViewLabel}
-            </button>
+            {onShowPhoto && (
+              <button type="button" className="lantern-hud-btn" onClick={onShowPhoto}>
+                {photoViewLabel}
+              </button>
+            )}
           </div>
           <div className="lantern-stage-zoom" role="group" aria-label={`${zoomOutLabel} / ${zoomInLabel}`}>
             <button

@@ -67,6 +67,17 @@ describe('what people left, inside the lantern', () => {
     expect(fireflies()).toBe(6);
   });
 
+  it('keeps a gift waiting until the door is open, through a shut door too', () => {
+    const { gifts, run } = lantern();
+    gifts.set(0, 0, 1, 'ball');
+    expect(gifts.letFall()).toBe(false);
+    gifts.drop('favourite', true);
+    gifts.settle();
+    run(2);
+    expect(gifts.letFall()).toBe(true);
+    expect(gifts.letFall()).toBe(false);
+  });
+
   it('keeps every flower and thing apart and off the floor below', () => {
     expect(flowerPlaces()).toHaveLength(FULL.sampaguita);
     for (const places of [flowerPlaces(), ...FAVOURITES.map(thingPlaces)]) {

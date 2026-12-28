@@ -20,7 +20,8 @@
     "i18n:missing": "node scripts/i18n-missing.ts",
     "deploy": "npm run check && cf deploy",
     "deploy:admin": "npm run check && cd admin && cf deploy --prebuilt",
-    "db:generate": "node scripts/gen-sql.ts"
+    "db:generate": "node scripts/gen-sql.ts",
+    "supabase": "node scripts/supabase.ts"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.1",

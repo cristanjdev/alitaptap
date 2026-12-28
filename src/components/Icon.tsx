@@ -3,7 +3,7 @@ export type IconName =
   | 'search' | 'back' | 'forward' | 'chevron-left' | 'chevron-right' | 'chevron-down' | 'calendar' | 'light' | 'sampaguita' | 'favourite' | 'message' | 'hide' | 'report'
   | 'list' | 'map' | 'plus' | 'minus' | 'close' | 'share' | 'link' | 'qr' | 'dot' | 'walk' | 'menu' | 'photo'
   | 'edit' | 'download' | 'trash' | 'globe' | 'lock' | 'check'
-  | 'tree' | 'paw' | 'cake' | 'candle' | 'pin';
+  | 'tree' | 'paw' | 'cake' | 'candle' | 'pin' | 'replay';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   search: (
@@ -97,6 +97,7 @@ const PATHS: Record<IconName, React.ReactNode> = {
     </>
   ),
   minus: <path d="M5 12h14" />,
+  replay: <path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.400L20 9.3M20 4.5v4.800h-4.800" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
   share: (
     <>

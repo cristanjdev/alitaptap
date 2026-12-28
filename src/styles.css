@@ -3804,10 +3804,22 @@ textarea::placeholder {
   line-height: 0;
 }
 
+/* The land, sliding under the visitor. */
+.park-map-land {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+
+/* Close up, the land fades out around the visitor: no ring and no box. */
+.park-map.near {
+  -webkit-mask-image: radial-gradient(closest-side, #000 86%, transparent);
+  mask-image: radial-gradient(closest-side, #000 86%, transparent);
+}
+
 .park-map-base,
 .park-map-shadow,
-.park-map-shore,
-.park-map-me svg {
+.park-map-shore {
   display: block;
   width: 100%;
   height: 100%;
@@ -3836,16 +3848,22 @@ textarea::placeholder {
   will-change: transform;
 }
 
-/* The visitor, over the map. Only ever moved, never repainted. */
+/* The visitor, over the map. */
 .park-map-me {
   position: absolute;
   inset: 0;
+  display: grid;
+  place-items: center;
   pointer-events: none;
+  will-change: transform;
 }
 
+/* As the map's own size: the same share of it on every screen. */
 .park-map-me svg {
+  width: clamp(16px, 1.45vw, 22px);
+  height: auto;
+  aspect-ratio: 1;
   overflow: visible;
-  will-change: transform;
 }
 
 @keyframes parkMapFoam {
@@ -3910,8 +3928,11 @@ textarea::placeholder {
   aspect-ratio: 1;
   display: block;
   transform-origin: top right;
-  /* It waits for the large map to be drawn, then sets off gently. */
-  animation: parkMapGrow 0.36s cubic-bezier(0.4, 0, 0.2, 1) 0.07s backwards;
+  /* --near goes from 1, exactly over the small map, to 0 (Minimap.tsx). One value moves its size, its
+     faded edge and the island in it, so they never come apart. */
+  transform: scale(calc(1 - (1 - var(--small, 0.38)) * var(--near, 1)));
+  -webkit-mask-image: radial-gradient(closest-side, #000 calc(150% - 64% * var(--near, 1)), transparent calc(164% - 64% * var(--near, 1)));
+  mask-image: radial-gradient(closest-side, #000 calc(150% - 64% * var(--near, 1)), transparent calc(164% - 64% * var(--near, 1)));
 }
 
 .park-map-open::before,
@@ -3924,26 +3945,10 @@ textarea::placeholder {
   pointer-events: none;
 }
 
-.park-map-open[data-state='closing'] .park-map {
-  animation: parkMapShrink 0.28s cubic-bezier(0.4, 0, 0.2, 1) forwards;
-}
-
 .park-map-open[data-state='closing']::before,
 .park-map-open[data-state='closing'] p,
 .park-map-open[data-state='closing'] .icon-button {
   animation: parkMapFade 0.2s ease reverse forwards;
-}
-
-@keyframes parkMapGrow {
-  from {
-    transform: scale(var(--small, 0.38));
-  }
-}
-
-@keyframes parkMapShrink {
-  to {
-    transform: scale(var(--small, 0.38));
-  }
 }
 
 @keyframes parkMapFade {
@@ -4661,7 +4666,7 @@ textarea::placeholder {
   outline-color: var(--kape);
 }
 
-/* The park's sign: a board on two ropes, and under it the nearest pets, each photo in a brass ring.
+/* The park's sign: a board on two ropes, and under it the pets remembered today, each photo in a brass ring.
    Sizes follow the height of the window, so it always fits above the bottom edge. */
 .park-sign {
   --photo: clamp(52px, 9.6dvh, 74px);
@@ -4714,6 +4719,20 @@ textarea::placeholder {
   margin: 0;
   font: inherit;
   text-wrap: balance;
+}
+
+.park-sign-today {
+  margin: 3px 0 0;
+  color: #ffd984;
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 600;
+}
+
+.park-sheet .park-sign-today {
+  margin-top: 14px;
+  font-size: 14px;
 }
 
 .park-sign-board > div {
@@ -5153,6 +5172,14 @@ textarea::placeholder {
   text-wrap: balance;
 }
 
+.park-sheet-pets:empty {
+  margin: 7px 0;
+}
+
+.park-sheet-kind {
+  text-transform: capitalize;
+}
+
 .park-sheet-pets strong {
   margin-top: 6px;
   color: #fffaf0;
@@ -5270,7 +5297,7 @@ textarea::placeholder {
 
 /* Its own hover colours keep easing. */
 .park-full-shrine[data-phase='open'] .full-shrine-nav {
-  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+  transition: color 150ms ease;
 }
 
 @keyframes full-shrine-controls {
@@ -5325,7 +5352,7 @@ textarea::placeholder {
     max(20px, env(safe-area-inset-left, 0px));
   background: linear-gradient(180deg, rgba(6, 20, 30, 0.94) 0%, rgba(6, 20, 30, 0.8) 62%, rgba(6, 20, 30, 0) 100%);
   display: grid;
-  /* The sides are as wide as the five buttons, so these stay in one row and the words in the middle. */
+  /* The sides are as wide as the buttons, so these stay in one row and the words in the middle. */
   grid-template-columns: minmax(300px, 1fr) minmax(0, 620px) minmax(300px, 1fr);
   align-items: start;
   gap: 10px 16px;
@@ -5348,14 +5375,14 @@ textarea::placeholder {
 .full-shrine-pill-btn,
 .full-shrine-icon-btn {
   min-height: 38px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 253, 249, 0.2);
-  background: rgba(8, 27, 41, 0.56);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  border-radius: 10px;
+  border: 0;
+  background: none;
   color: #fffdf9;
+  /* No box around it: only a shade behind the letters, for the leaves and the bark. */
+  filter: drop-shadow(0 0 2px rgba(4, 15, 22, 0.75)) drop-shadow(0 1px 6px rgba(4, 15, 22, 0.8));
   font-family: var(--sans);
-  font-size: 13.5px;
+  font-size: 14.5px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -5363,26 +5390,22 @@ textarea::placeholder {
   gap: 6px;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms ease;
+  transition: color 140ms ease;
 }
 
 .full-shrine-back,
 .full-shrine-pill-btn {
-  padding: 0 15px;
+  padding: 0 10px;
 }
 
 .full-shrine-icon-btn {
   width: 38px;
   padding: 0;
-  font-size: 17px;
-  line-height: 1;
 }
 
 .full-shrine-back:hover,
 .full-shrine-pill-btn:hover,
 .full-shrine-icon-btn:hover {
-  background: rgba(12, 42, 58, 0.82);
-  border-color: rgba(244, 201, 93, 0.52);
   color: #ffe399;
 }
 
@@ -5394,6 +5417,64 @@ textarea::placeholder {
 .full-shrine-hide:focus-visible {
   outline: 2px solid var(--gold);
   outline-offset: 2px;
+}
+
+/* What an icon alone does: a small gold word under it, instead of the browser's grey box. */
+.full-shrine-icon-btn {
+  position: relative;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .full-shrine-icon-btn[data-tip]::after {
+    content: attr(data-tip);
+    position: absolute;
+    top: calc(100% - 4px);
+    left: 50%;
+    font-size: 12.5px;
+    line-height: 1.4;
+    text-transform: capitalize;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate(-50%, -5px);
+    transition: opacity 180ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .full-shrine-icon-btn[data-tip]:hover::after,
+  .full-shrine-icon-btn[data-tip]:focus-visible::after {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.full-shrine-turn {
+  display: grid;
+}
+
+.full-shrine-turn.is-turning {
+  animation: once-round 900ms cubic-bezier(0.3, 0, 0.15, 1);
+}
+
+@keyframes once-round {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Where the words stand above the lantern, an opened story lies over it, on a darker shade. */
+.full-shrine-top::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -48px;
+  background: linear-gradient(rgba(6, 20, 30, 0.94) calc(100% - 70px), rgba(6, 20, 30, 0));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 320ms ease;
+}
+
+.full-shrine-top.story-open::before {
+  opacity: 1;
 }
 
 .full-shrine-header-center {
@@ -5429,6 +5510,28 @@ textarea::placeholder {
   color: #d5e0e2;
 }
 
+/* The kind, the place and the dates in one sentence, the family's answers in gold. */
+.full-shrine-words {
+  margin: 0;
+  max-width: 34em;
+  font-family: var(--serif);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.42;
+  color: #eceee9;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.full-shrine-words strong {
+  font-weight: inherit;
+  color: #ffd984;
+}
+
+.full-shrine-words .is-whole {
+  white-space: nowrap;
+}
+
 .full-shrine-today-pill {
   display: inline-flex;
   align-items: center;
@@ -5454,22 +5557,106 @@ textarea::placeholder {
   text-wrap: balance;
   /* The slanted last letter stays inside. */
   padding-inline: 4px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  --lines: 2;
+  --fade: 0px;
+  --fade-top: 0px;
+  max-height: 34vh;
+  box-sizing: content-box;
   overflow: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - var(--fade)), transparent);
+  transition: height 420ms cubic-bezier(0.22, 1, 0.36, 1), --fade 300ms ease, --fade-top 300ms ease;
 }
 
-.full-shrine-quote::before {
+@property --fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+.full-shrine-quote.is-under {
+  --fade-top: 1.5em;
+}
+
+/* More of the story follows below. */
+.full-shrine-quote.is-cut {
+  --fade: 1.5em;
+}
+
+.full-shrine-quote.scrolls {
+  overflow-y: auto;
+}
+
+.full-shrine-header-center:not(.is-away) .full-shrine-quote.scrolls,
+.full-shrine-header-center:not(.is-away) .full-shrine-more {
+  pointer-events: auto;
+}
+
+.full-shrine-quote span {
+  display: block;
+}
+
+.full-shrine-quote > span > span + span {
+  margin-top: 0.55em;
+}
+
+.full-shrine-quote > span > span:first-child::before {
   content: '“';
 }
 
-.full-shrine-quote::after {
+.full-shrine-quote > span > span:last-child::after {
   content: '”';
+  margin-left: 0.08em;
 }
 
-.full-shrine-facts {
-  display: none;
+.full-shrine-quote > span > span:first-child::before,
+.full-shrine-quote > span > span:last-child::after {
+  color: #ffd984;
+}
+
+.full-shrine-story {
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.full-shrine-more {
+  margin: 0 -8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #f4c95d;
+  text-shadow: inherit;
+  cursor: pointer;
+}
+
+.full-shrine-more:hover {
+  color: #ffe399;
+}
+
+.full-shrine-more:focus-visible,
+.full-shrine-quote:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .full-shrine-quote {
+    transition: none;
+  }
 }
 
 /* On a wide screen the lantern hangs right of the middle (ASIDE in lantern-flight.ts) and the
@@ -5478,6 +5665,10 @@ textarea::placeholder {
 @media (min-width: 1180px) and (min-aspect-ratio: 8 / 5) and (min-height: 541px) {
   .full-shrine-top {
     background: linear-gradient(180deg, rgba(6, 20, 30, 0.6) 0%, rgba(6, 20, 30, 0) 100%);
+  }
+
+  .full-shrine-top::before {
+    content: none;
   }
 
   .full-shrine-top-right {
@@ -5545,130 +5736,82 @@ textarea::placeholder {
     line-height: 1.06;
   }
 
-  .full-shrine-header-center .full-shrine-meta:not(.has-today),
-  .full-shrine-header-center .full-shrine-line {
-    display: none;
-  }
-
   .full-shrine-header-center .full-shrine-today-pill {
     font-size: 13px;
     padding: 4px 12px;
   }
 
   .full-shrine-header-center .full-shrine-quote {
-    margin: 0;
-    padding: 0;
+    /* Room on the left for the opening mark, on the right for slanted letters and the bar. */
+    margin: 0 0 0 -0.8em;
+    padding: 0 14px 0 0.8em;
     max-width: none;
-    font-size: clamp(15.5px, min(1.1vw, 2.45vh), 21px);
-    font-style: normal;
+    font-size: clamp(15.5px, min(1.2vw, 2.42vh), 23px);
+    font-weight: 400;
+    color: #e3eaea;
     line-height: 1.6;
     text-wrap: pretty;
-    -webkit-line-clamp: 3;
+    --lines: 3;
+    /* Below the sentence and above the buttons; a longer story scrolls. */
+    max-height: clamp(8em, 80vh - 360px, 26em);
   }
 
-  .full-shrine-quote::before,
-  .full-shrine-quote::after {
-    content: none;
+  .full-shrine-story {
+    width: 100%;
+    align-items: flex-start;
   }
 
-  /* Equal columns as wide together as the story above, each with its sign and label over its
-     answer, centred. The answers share one line even when a label takes two. */
-  .full-shrine-facts {
-    width: min(100%, var(--facts) * 34%);
-    margin: 2px 0 0;
-    display: grid;
-    grid-auto-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    column-gap: 8px;
-    text-align: center;
+  /* The bar stands to the right of the words, so the lines never break anew. */
+  .full-shrine-header-center .full-shrine-quote > span {
+    width: 100cqi;
   }
 
-  .full-shrine-facts > div {
-    grid-row: span 2;
-    display: grid;
-    grid-template-rows: subgrid;
-    align-content: start;
-    min-width: 0;
+  .full-shrine-header-center .full-shrine-quote {
+    width: 100cqi;
+  }
+
+  .full-shrine-header-center .full-shrine-quote.scrolls {
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(244, 201, 93, 0.5) transparent;
+  }
+
+  .full-shrine-more {
+    margin-top: 6px;
+    font-size: clamp(14px, 0.94vw, 17px);
+  }
+
+  .full-shrine-header-center .full-shrine-quote.is-short > span {
+    max-width: 26em;
+  }
+
+  .full-shrine-header-center .full-shrine-quote.is-short {
+    font-size: clamp(17px, min(1.4vw, 2.8vh), 27px);
+    line-height: 1.5;
     text-wrap: balance;
   }
 
-  @container (min-width: 40em) {
-    .full-shrine-facts {
-      grid-auto-flow: column;
-    }
+  /* The opening mark stands just outside the edge that the name and the sentence share. */
+  .full-shrine-quote > span > span:first-child {
+    position: relative;
   }
 
-  /* No room for all four in one row: two by two. */
-  @container (max-width: 39.99em) {
-    .full-shrine-facts {
-      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-      grid-template-rows: none;
-      max-width: 360px;
-    }
-
-    .full-shrine-facts > div:nth-child(n + 3) {
-      margin-top: 12px;
-    }
+  .full-shrine-quote > span > span:first-child::before {
+    position: absolute;
+    right: 100%;
+    margin-right: 0.12em;
   }
 
-  .full-shrine-fact-label {
-    display: grid;
-    grid-template-columns: 1fr;
-  }
-
-  .full-shrine-fact-label > span {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    /* Part of what opens, so the icon alone stands exactly in the middle. */
-    text-indent: 7px;
-  }
-
-  /* With a mouse, a label opens from left to right while its column is pointed at, and the icon
-     moves over to make room. The column itself never moves, so it can't flicker under the mouse.
-     A touch screen has no pointing: there the labels are always open. */
-  @media (hover: hover) and (pointer: fine) {
-    .full-shrine-header-center:not(.is-away) .full-shrine-facts > div {
-      pointer-events: auto;
-    }
-
-    .full-shrine-fact-label {
-      grid-template-columns: 0fr;
-      opacity: 0;
-      transition: grid-template-columns 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
-    }
-
-    .full-shrine-facts > div:hover .full-shrine-fact-label {
-      grid-template-columns: 1fr;
-      opacity: 1;
-    }
-  }
-
-  .full-shrine-facts .icon {
-    flex: none;
-    width: 1.5em;
-    height: 1.5em;
-    stroke-width: 1.7;
-    color: #f4c95d;
-  }
-
-  .full-shrine-facts dt {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: clamp(12.5px, 0.83vw, 15.5px);
-    font-weight: 500;
+  /* The sentence is what one reads after the name; the family's story is quieter below it. */
+  .full-shrine-header-center .full-shrine-words {
+    max-width: 18.5em;
+    font-size: clamp(21px, min(1.95vw, 3.93vh), 40px);
     line-height: 1.45;
-    color: #a9c1ca;
   }
 
-  .full-shrine-facts dd {
-    margin: 4px 0 0;
-    font-size: clamp(14px, 0.94vw, 17px);
-    letter-spacing: -0.005em;
-    font-weight: 600;
-    line-height: 1.45;
-    color: #fffdf9;
+  .full-shrine-header-center .full-shrine-words.has-story {
+    max-width: 21.5em;
+    font-size: clamp(18px, min(1.63vw, 3.28vh), 33px);
   }
 }
 
@@ -5708,16 +5851,16 @@ textarea::placeholder {
   z-index: 3;
   width: 40px;
   height: 54px;
-  border-radius: 14px;
-  border: 1px solid rgba(255, 253, 249, 0.16);
-  background: rgba(8, 27, 41, 0.5);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  color: rgba(255, 253, 249, 0.88);
+  padding: 0;
+  border-radius: 10px;
+  border: 0;
+  background: none;
+  color: #fffdf9;
+  filter: drop-shadow(0 0 2px rgba(4, 15, 22, 0.85)) drop-shadow(0 1px 6px rgba(4, 15, 22, 0.85));
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: background 150ms ease, border-color 150ms ease, color 150ms ease, transform 150ms ease;
+  transition: color 150ms ease;
 }
 
 .full-shrine-nav.prev {
@@ -5729,8 +5872,6 @@ textarea::placeholder {
 }
 
 .full-shrine-nav:hover {
-  background: rgba(12, 42, 58, 0.82);
-  border-color: rgba(244, 201, 93, 0.5);
   color: #ffe399;
 }
 
@@ -5900,8 +6041,82 @@ textarea::placeholder {
 }
 
 .full-shrine-dock-item:disabled {
-  opacity: 0.55;
-  cursor: default;
+  cursor: progress;
+}
+
+/* The icon answers when its gift is given: the sun turns and shines, the flower opens, the bowl
+   takes a small hop. */
+.full-shrine-dock-icon {
+  flex: none;
+  display: grid;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .full-shrine-dock-item:hover .full-shrine-dock-icon {
+    transform: translateY(-2px) scale(1.1);
+  }
+}
+
+.full-shrine-dock-icon.is-given {
+  animation: gift-hop 900ms ease-out;
+}
+
+.full-shrine-dock-icon.is-given.light {
+  animation: gift-shine 1300ms cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+
+.full-shrine-dock-icon.is-given.sampaguita {
+  animation: gift-bloom 1200ms cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+
+@keyframes gift-shine {
+  35% {
+    filter: drop-shadow(0 0 7px rgba(255, 217, 132, 0.95));
+    transform: scale(1.35) rotate(70deg);
+  }
+
+  to {
+    filter: drop-shadow(0 0 7px rgba(255, 217, 132, 0));
+    transform: rotate(180deg);
+  }
+}
+
+@keyframes gift-bloom {
+  from {
+    transform: scale(0.5) rotate(-120deg);
+  }
+
+  45% {
+    transform: scale(1.35) rotate(8deg);
+  }
+}
+
+@keyframes gift-hop {
+  25% {
+    transform: translateY(-7px) rotate(-9deg);
+  }
+
+  50% {
+    transform: translateY(0) rotate(4deg);
+  }
+
+  68% {
+    transform: translateY(-3px);
+  }
+
+  84% {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .full-shrine-turn.is-turning,
+  .full-shrine-dock-icon.is-given,
+  .full-shrine-dock-icon.is-given.light,
+  .full-shrine-dock-icon.is-given.sampaguita {
+    animation: none;
+  }
 }
 
 .full-shrine-dock-item .icon {
@@ -6211,15 +6426,14 @@ textarea::placeholder {
   .full-shrine-icon-btn {
     width: 32px;
     min-height: 32px;
-    font-size: 15px;
   }
 
   .full-shrine-name {
     font-size: clamp(24px, 6.6vw, 30px);
   }
 
-  .full-shrine-meta {
-    font-size: 12.5px;
+  .full-shrine-words {
+    font-size: 14.5px;
   }
 
   .full-shrine-quote {

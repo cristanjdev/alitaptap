@@ -46,12 +46,12 @@ npm run check   # build, typecheck and tests
 | `supabase/` | Database tables, access rules and API functions (migrations), and the seed data |
 | `tests/` | Vitest tests; the database tests run in PGlite, an in-process Postgres |
 | `admin/` | The admin app: its own Worker (`admin/worker/`), pages (`admin/src/`) and settings (`admin/cloudflare.config.ts`) |
-| `scripts/` | `npm run db:generate` (places and seed SQL), `npm run i18n:missing`, `npm run admin:secret` (a staff member's authenticator secret), `node scripts/og-image.ts` (share picture) |
+| `scripts/` | `npm run db:generate` (places and seed SQL), `npm run i18n:missing`, `npm run admin:secret` (a staff member's authenticator secret), `npm run supabase` (the Supabase CLI with this project's own token), `node scripts/og-image.ts` (share picture) |
 | `cloudflare.config.ts` | The Worker's settings and bindings: data mode, rate limiters, photo bucket, secrets |
 
 GitHub runs `npm run check` on every push to main and every pull request (`.github/workflows/check.yml`). It needs no secrets and deploys nothing.
 
-The automated tests never touch Supabase: the Worker tests run on an in-memory copy of the data (`tests/worker/support/`), switched on by `TEST_MODE`, which only the tests set. The live site is the Worker `app` at https://app.alitaptap.workers.dev: deploy with `npx cf deploy --secrets-file .dev.vars.production` (git-ignored; it holds the production secrets, and `.env.production` the public Turnstile site key). Migrations go to the project with the Supabase CLI: `npx supabase@3.6.0 db push --remote=<project ref>` after `npx supabase@3.6.0 login`. Sign-in emails need the project's own email sender (SMTP), because Supabase's free plan won't change the email template otherwise; the template, which carries the 6-digit code, is `supabase/templates/sign-in-code.html`, and the code length must be 6.
+The automated tests never touch Supabase: the Worker tests run on an in-memory copy of the data (`tests/worker/support/`), switched on by `TEST_MODE`, which only the tests set. The live site is the Worker `app` at https://app.alitaptap.workers.dev: deploy with `npx cf deploy --secrets-file .dev.vars.production` (git-ignored; it holds the production secrets, and `.env.production` the public Turnstile site key). Migrations go to the project with the Supabase CLI: `npm run supabase -- db push --remote=<project ref>`. It uses this project's own access token (`SUPABASE_ACCESS_TOKEN` in the git-ignored `.env.supabase`, made at https://supabase.com/dashboard/account/tokens for this project only, with **Database**: read and write), because `supabase login` keeps one account for the whole computer. Sign-in emails need the project's own email sender (SMTP), because Supabase's free plan won't change the email template otherwise; the template, which carries the 6-digit code, is `supabase/templates/sign-in-code.html`, and the code length must be 6.
 
 ### Making a memorial
 

@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { datesOn, manilaDay } from '../../shared/dates.ts';
 import { memorialPath, parkPath, withLang } from '../../shared/paths.ts';
 import { isParkCode, isSpecialPark, parkName, placeName } from '../../shared/places.ts';
-import type { Grove, Lantern, MadeMemorial, Memorial, OfferingKind, ParkSummary } from '../../shared/types.ts';
+import type { DatesTodayItem, Grove, Lantern, MadeMemorial, Memorial, OfferingKind, ParkSummary } from '../../shared/types.ts';
 import { ApiError, api, errorKey } from '../api.ts';
 import { CharacterBadge, CharacterPicker, preloadPicker } from '../components/CharacterPicker.tsx';
 import { GoldDot } from '../components/GoldDot.tsx';
@@ -15,6 +15,7 @@ import { ParkKeys, ParkSheet, ParkSign } from '../components/ParkSign.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { SelectPicker } from '../components/SelectPicker.tsx';
 import { useT } from '../i18n.ts';
+import { givenThisHour, rememberGiven, sendGift, type GiftKind } from '../lib/giving.ts';
 import { useSignedIn } from '../lib/account.ts';
 import { lifeYears } from '../lib/format.ts';
 import { lanternBack } from '../lib/lantern-back.ts';
@@ -137,6 +138,8 @@ function Park({ place, park }: { place: string; park: string }) {
   const location = useLocation();
   const [arrival] = useState(() => location.state as Arrival | null);
   const { pathname, search } = location;
+  /** The pet whose tree to stand at, its lantern still closed. */
+  const [visiting, setVisiting] = useState(arrival?.visit ? lanternParam : null);
   useEffect(() => {
     if (arrival) navigate(pathname + search, { replace: true, state: null });
     // Only on arriving.
@@ -161,6 +164,15 @@ function Park({ place, park }: { place: string; park: string }) {
     const updated = new URLSearchParams(params);
     updated.set('grove', String(grove));
     updated.delete('lantern');
+    setParams(updated);
+  };
+
+  /** To a pet in another grove of this park. */
+  const visitPet = (slug: string) => {
+    setVisiting(slug);
+    const updated = new URLSearchParams(params);
+    updated.set('lantern', slug);
+    updated.delete('grove');
     setParams(updated);
   };
 
@@ -271,7 +283,8 @@ function Park({ place, park }: { place: string; park: string }) {
       focus={lanternParam}
       groves={groves}
       grove={grove.grove}
-      visit={Boolean(arrival?.visit)}
+      visit={visiting !== null && visiting === lanternParam}
+      onVisit={visitPet}
       planting={Boolean(made)}
       onPlanted={toMemorial}
       onList={() => setView('list')}
@@ -328,6 +341,8 @@ function useMyPets(): ReadonlySet<string> {
   return mine;
 }
 
+const NO_DATES: DatesTodayItem[] = [];
+
 function ParkWalk({
   place,
   park,
@@ -338,6 +353,7 @@ function ParkWalk({
   groves,
   grove,
   visit,
+  onVisit,
   planting,
   onPlanted,
   onList,
@@ -352,6 +368,7 @@ function ParkWalk({
   grove: number;
   /** Stand at the tree of `focus`, without opening its lantern. */
   visit: boolean;
+  onVisit: (slug: string) => void;
   /** The memorial of `focus` was just made: its tree grows and its lantern is lit. */
   planting: boolean;
   onPlanted: () => void;
@@ -382,6 +399,10 @@ function ParkWalk({
   }, [layout]);
   const [selected, setSelected] = useState<string | null>(visit || planting ? null : focusSlug);
   const mine = useMyPets();
+  const dates = useAsync(() => api.datesToday(place), [place]);
+  // If they can't be had, the sign says there are none: the rest of the park still works.
+  const today = dates.status === 'loading' ? null : dates.data ?? NO_DATES;
+  const rememberedToday = useMemo(() => new Set(today?.map((pet) => pet.slug)), [today]);
   const treeLine = focused && t(isSpecialPark(place) ? 'park.treeHere' : 'park.treeIn', { name: focused.name, park });
   const [flare, setFlare] = useState<Flare | null>(null);
   const [sampaguitaBurst, setSampaguitaBurst] = useState<Flare | null>(null);
@@ -399,6 +420,8 @@ function ParkWalk({
     [t, lang, park],
   );
   const [notice, setNotice] = useState(visit && treeLine ? treeLine : '');
+  /** When the same notice was given once more, to show it again. */
+  const [noticeAt, setNoticeAt] = useState(0);
   const [mapOpen, setMapOpen] = useState(false);
   /** The sheet with the park's sign, on a phone. Elsewhere the sign always hangs there. */
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -475,7 +498,7 @@ function ParkWalk({
     return () => window.removeEventListener('keydown', onKey);
   }, [mapOpen, panelOpen, charOpen, selected]);
 
-  // Re-render a few times a second while walking, for the nearby list. When a walk to a
+  // Re-render a few times a second while walking, for the bench within reach. When a walk to a
   // lantern stops, say so: "You're at Kiwi's lantern" if it got there, nothing if the visitor
   // steered away. Walking anywhere else clears the last message, which no longer applies.
   useEffect(
@@ -585,15 +608,6 @@ function ParkWalk({
       if (benchHudTimer.current !== null) window.clearTimeout(benchHudTimer.current);
     };
   }, [seatedKey]);
-  const nearby = lanterns
-    .filter((l) => layout.spots[l.slot])
-    .map((l) => {
-      const spot = layout.spots[l.slot]!;
-      return { lantern: l, distance: Math.hypot(spot.x - player.x, spot.z - player.z) };
-    })
-    .sort((a, b) => a.distance - b.distance)
-    .slice(0, 3)
-    .map(({ lantern }) => lantern);
 
   const selectLantern = (slug: string | null) => {
     if (stage) return;
@@ -615,7 +629,11 @@ function ParkWalk({
     setNotice('');
   };
 
-  const walkTo = (lantern: Lantern) => {
+  const walkTo = (lantern: DatesTodayItem) => {
+    if (!bySlug.has(lantern.slug)) {
+      onVisit(lantern.slug);
+      return;
+    }
     setSelected(null);
     setSheetOpen(false);
     if (!controller.walkToLantern(lantern.slug)) return;
@@ -624,45 +642,40 @@ function ParkWalk({
     setNotice(t('park.walking', { name: lantern.name }));
   };
 
-  const light = async (lantern: Lantern) => {
-    setBusyOffering('light');
+  /** The gift is shown as soon as it is pressed; the server's answer comes while it is on its way. */
+  const give = async ({ slug, name }: Lantern, kind: GiftKind) => {
+    const already = t(kind === 'light' ? 'memorial.alreadyLit' : 'memorial.alreadyOffered', { name });
+    if (givenThisHour(slug, kind)) {
+      setNotice(already);
+      setNoticeAt(Date.now());
+      return;
+    }
+    const counted = kind === 'light' ? 'lights' : kind;
+    const setCount = (count: number) =>
+      setDetails((d) => (d && d.slug === slug ? { ...d, counts: { ...d.counts, [counted]: count } } : d));
+    const before = details?.slug === slug ? details.counts[counted] : null;
+    setBusyOffering(kind);
+    if (before !== null) setCount(before + 1);
+    (kind === 'light' ? setFlare : kind === 'sampaguita' ? setSampaguitaBurst : setFavouriteBurst)({ slug, at: Date.now() });
     try {
-      const result = await api.light(lantern.slug);
-      setNotice(t(result.lit ? 'park.lit' : 'memorial.alreadyLit', { name: lantern.name }));
-      if (result.lit) setFlare({ slug: lantern.slug, at: Date.now() });
-      setDetails((d) => (d && d.slug === lantern.slug ? { ...d, counts: { ...d.counts, lights: result.lights } } : d));
-      memorialCache.delete(lantern.slug);
+      const { given, count } = await sendGift(slug, kind);
+      rememberGiven(slug, kind);
+      setNotice(given ? t(kind === 'light' ? 'park.lit' : 'memorial.offered', { name }) : already);
+      setCount(count);
+      memorialCache.delete(slug);
     } catch (error) {
+      if (before !== null) setCount(before);
       setNotice(t(`errors.${errorKey(error)}`));
     } finally {
       setBusyOffering(null);
     }
   };
 
-  const offer = async (lantern: Lantern, offering: OfferingKind) => {
-    setBusyOffering(offering);
-    try {
-      const result = await api.offer(lantern.slug, offering);
-      setNotice(t(result.offered ? 'memorial.offered' : 'memorial.alreadyOffered', { name: lantern.name }));
-      if (result.offered) {
-        if (offering === 'sampaguita') setSampaguitaBurst({ slug: lantern.slug, at: Date.now() });
-        else setFavouriteBurst({ slug: lantern.slug, at: Date.now() });
-      }
-      setDetails((d) => (d && d.slug === lantern.slug ? { ...d, counts: { ...d.counts, [offering]: result.count } } : d));
-      memorialCache.delete(lantern.slug);
-    } catch (error) {
-      setNotice(t(`errors.${errorKey(error)}`));
-    } finally {
-      setBusyOffering(null);
-    }
-  };
-
-  const today = manilaDay();
-  const todayKinds = details && details.slug === selected ? datesOn(details, today) : [];
+  const todayKinds = details && details.slug === selected ? datesOn(details, manilaDay()) : [];
   const sign = {
     title,
-    empty: t('park.empty', { park }),
-    pets: nearby,
+    empty: lanterns.length === 0 ? t('park.empty', { park }) : null,
+    today,
     onWalk: walkTo,
     onList,
   };
@@ -706,7 +719,7 @@ function ParkWalk({
               setMapOpen(true);
             }}
           >
-            <ParkMap layout={layout} lanterns={lanterns} controller={controller} selected={stage ? focusSlug : selected} mine={mine} size={narrow ? 96 : 160} interactive={false} />
+            <ParkMap layout={layout} lanterns={lanterns} controller={controller} selected={stage ? focusSlug : selected} mine={mine} today={rememberedToday} size={narrow ? 96 : 160} interactive={false} />
           </button>
 
           {mapPresence.present && (
@@ -717,8 +730,10 @@ function ParkWalk({
                 controller={controller}
                 selected={selected}
                 mine={mine}
+                today={rememberedToday}
                 size={narrow ? 340 : 420}
                 interactive
+                closing={mapPresence.state === 'closing'}
                 onWalk={() => setMapOpen(false)}
               />
               <p>
@@ -824,6 +839,7 @@ function ParkWalk({
               onExited={() => setView((now) => (now.open ? now : { ...now, mounted: false }))}
               onCovered={setParkCovered}
               notice={notice}
+              noticeAt={noticeAt}
               busyOffering={busyOffering}
               flare={flare}
               sampaguitaBurst={sampaguitaBurst}
@@ -831,8 +847,8 @@ function ParkWalk({
               canStep={lanterns.length > 1}
               onClose={() => setSelected(null)}
               onStep={stepLantern}
-              onLight={(l) => void light(l)}
-              onOffer={(l, offering) => void offer(l, offering)}
+              onLight={(l) => void give(l, 'light')}
+              onOffer={(l, offering) => void give(l, offering)}
             />
           )}
 

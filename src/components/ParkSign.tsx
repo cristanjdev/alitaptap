@@ -1,23 +1,31 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { Link } from 'react-router';
 import { withLang } from '../../shared/paths.ts';
-import type { Lantern } from '../../shared/types.ts';
+import type { DatesTodayItem } from '../../shared/types.ts';
 import { useT } from '../i18n.ts';
-import { lifeYears } from '../lib/format.ts';
 import { Icon } from './Icon.tsx';
 import { PetPortrait } from './PetPortrait.tsx';
 
 interface ParkSignProps {
   id: string;
   title: string;
-  /** What to say, and offer, in a park without lanterns. */
-  empty: string;
-  /** The nearest lanterns, nearest first. */
-  pets: Lantern[];
-  onWalk: (lantern: Lantern) => void;
+  /** What to say, and offer, in a park without lanterns. Null when it has some. */
+  empty: string | null;
+  /** The pets with a marked date today. Null until known. */
+  today: DatesTodayItem[] | null;
+  onWalk: (pet: DatesTodayItem) => void;
   onList: () => void;
   /** The groves of this park, if it has more than one. */
   children: ReactNode;
+}
+
+/** As many photos as the sign has room for. */
+const SHOWN = 3;
+
+/** What the photos under the title are. Keeps its line while it isn't known yet, so nothing moves. */
+function TodayLine({ today }: { today: DatesTodayItem[] | null }) {
+  const { t } = useT();
+  return <p className="park-sign-today">{today ? t(today.length > 0 ? 'park.datesToday' : 'park.noDatesToday') : '\u00a0'}</p>;
 }
 
 function Empty({ text }: { text: string }) {
@@ -40,18 +48,14 @@ function SeeAll({ onList }: { onList: () => void }) {
   );
 }
 
-/** The park's wooden sign, with the nearest pets' photos hanging under it on a rope. */
-export function ParkSign({ id, title, empty, pets, onWalk, onList, children, away, onPoint }: ParkSignProps & {
+/** The park's wooden sign, with the photos of the pets remembered today hanging under it on a rope. */
+export function ParkSign({ id, title, empty, today, onWalk, onList, children, away, onPoint }: ParkSignProps & {
   /** Out of the way, while a lantern is open. */
   away: boolean;
   onPoint: (pointed: boolean) => void;
 }) {
   const { t } = useT();
-  // The nearest change as the visitor walks, but not under the pointer.
-  const [held, setHeld] = useState<Lantern[] | null>(null);
-  const shown = held ?? pets;
-  // In an order that stays, so that a photo slides to its new place instead of being put there anew.
-  const hung = shown.map((pet, i) => ({ pet, i })).sort((a, b) => a.pet.slug.localeCompare(b.pet.slug));
+  const shown = today?.slice(0, SHOWN) ?? [];
 
   return (
     <aside
@@ -59,26 +63,21 @@ export function ParkSign({ id, title, empty, pets, onWalk, onList, children, awa
       className={away ? 'park-sign away' : 'park-sign'}
       aria-label={t('park.aside')}
       inert={away || undefined}
-      onPointerEnter={() => {
-        setHeld(pets);
-        onPoint(true);
-      }}
-      onPointerLeave={() => {
-        setHeld(null);
-        onPoint(false);
-      }}
+      onPointerEnter={() => onPoint(true)}
+      onPointerLeave={() => onPoint(false)}
     >
       <div className="park-sign-board">
         <div>
           <h1>{title}</h1>
+          {empty === null && <TodayLine today={today} />}
         </div>
       </div>
-      {shown.length === 0 ? (
+      {empty !== null ? (
         <Empty text={empty} />
       ) : (
         <>
-          <ul className="park-sign-pets" style={{ '--n': shown.length } as CSSProperties}>
-            {hung.map(({ pet, i }) => (
+          <ul className="park-sign-pets" aria-hidden={shown.length === 0 || undefined} style={{ '--n': shown.length } as CSSProperties}>
+            {shown.map((pet, i) => (
               <li key={pet.slug} data-place={i + 1} style={{ '--i': i } as CSSProperties}>
                 <button type="button" className="park-sign-pet" aria-label={t('park.walkThereTo', { name: pet.name })} onClick={() => onWalk(pet)}>
                   <span className="park-sign-photo">
@@ -106,12 +105,13 @@ export function ParkSign({ id, title, empty, pets, onWalk, onList, children, awa
 }
 
 /** The same sign on a phone: a wooden sheet from below, with the photos side by side. */
-export function ParkSheet({ id, title, empty, pets, onWalk, onList, children, hint, open, onClose }: ParkSignProps & {
+export function ParkSheet({ id, title, empty, today, onWalk, onList, children, hint, open, onClose }: ParkSignProps & {
   hint: string | null;
   open: boolean;
   onClose: () => void;
 }) {
-  const { t, lang } = useT();
+  const { t } = useT();
+  const shown = today?.slice(0, SHOWN) ?? [];
   return (
     <aside id={id} className={open ? 'park-sheet open' : 'park-sheet'} aria-label={t('park.aside')} aria-hidden={!open} inert={!open || undefined}>
       <div className="park-sheet-face">
@@ -120,19 +120,20 @@ export function ParkSheet({ id, title, empty, pets, onWalk, onList, children, hi
         </button>
         <h1>{title}</h1>
         {hint && <p className="park-sheet-hint">{hint}</p>}
-        {pets.length === 0 ? (
+        {empty !== null ? (
           <Empty text={empty} />
         ) : (
           <>
-            <ul className="park-sheet-pets">
-              {pets.map((pet) => (
+            <TodayLine today={today} />
+            <ul className="park-sheet-pets" aria-hidden={shown.length === 0 || undefined}>
+              {shown.map((pet) => (
                 <li key={pet.slug}>
                   <button type="button" aria-label={t('park.walkThereTo', { name: pet.name })} onClick={() => onWalk(pet)}>
                     <span className="park-sign-photo">
                       <PetPortrait slug={pet.slug} species={pet.species} photo={pet.photo} alt="" size={74} />
                     </span>
                     <strong>{pet.name}</strong>
-                    <span>{lifeYears(pet, lang)}</span>
+                    <span className="park-sheet-kind">{pet.kinds[0] && t(`dates.${pet.kinds[0]}`)}</span>
                   </button>
                 </li>
               ))}
