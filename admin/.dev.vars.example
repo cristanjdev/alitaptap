@@ -13,3 +13,7 @@ SUPABASE_SERVICE_ROLE_KEY=
 # moderators work the review queue only. Removing a line ends that person's access at once.
 SUPERADMINS=
 MODERATORS=
+
+# Optional, production only: Resend, for the email that tells staff something needs review.
+# Also set EMAIL_FROM in admin/cloudflare.config.ts. Leave it out: no review emails.
+# RESEND_API_KEY=

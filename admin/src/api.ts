@@ -62,6 +62,7 @@ const query = (params: Record<string, string | null | undefined>): string => {
 
 export const api = {
   session: () => request<StaffSession>('/api/session'),
+  checkPassword: (email: string, password: string) => request<{ ok: true }>('/api/auth/password', { email, password }),
   signIn: (email: string, password: string, totp: string) => request<{ staff: Staff }>('/api/auth/sign-in', { email, password, totp }),
   startReset: (email: string) => request<{ sent: true }>('/api/auth/reset/start', { email }),
   reset: (email: string, code: string, totp: string, password: string) =>
@@ -85,6 +86,7 @@ export const api = {
   deleteAccount: (id: string, reason: string) => request<{ ok: true; memorials: number }>(`/api/accounts/${id}/delete`, { reason }),
 
   queue: () => request<ReviewQueue>('/api/review'),
+  waiting: () => request<{ waiting: number }>('/api/review/count'),
   review: (target: ReportTarget, id: string, decision: ReviewDecision) => request<{ ok: true }>('/api/review', { target, id, decision }),
 
   parks: () => request<ParkList>('/api/parks'),
@@ -115,6 +117,10 @@ export function errorText(error: unknown): string {
       return 'Everything they made is deleted, but the sign-in itself is not. Try again to finish.';
     case 'bad_sign_in':
       return 'The email, password or authenticator code is wrong.';
+    case 'bad_password':
+      return 'The email or password is wrong.';
+    case 'bad_totp':
+      return 'That code is wrong or already used.';
     case 'bad_code':
       return 'One of the codes is wrong or has expired.';
     case 'weak_password':

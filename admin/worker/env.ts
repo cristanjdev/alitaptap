@@ -12,6 +12,11 @@ export interface AdminEnv extends CoreEnv {
   ASSETS: Fetcher;
   /** The public site, for "open on the site" links. */
   SITE_URL: string;
+  /** This app's own address, for the link in review emails. */
+  ADMIN_URL?: string;
+  /** The sender of review emails, and the Resend key. Without both, none are sent. */
+  EMAIL_FROM?: string;
+  RESEND_API_KEY?: string;
   SUPERADMINS?: string;
   MODERATORS?: string;
   /** Sign-in attempts: per address and per network. */

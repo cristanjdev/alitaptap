@@ -6,7 +6,7 @@
  * Microsoft Authenticator, 1Password, Aegis and others: "enter a setup key"). The secret
  * never leaves this machine; keep it only in those two places.
  */
-import { base32Encode, currentTotp } from '../worker/totp.ts';
+import { base32Encode, currentTotp, totpLink } from '../worker/totp.ts';
 
 const email = process.argv[2]?.trim().toLowerCase();
 if (!email || !/^[^\s@:,]+@[^\s@:,]+\.[a-z]{2,}$/i.test(email)) {
@@ -15,8 +15,7 @@ if (!email || !/^[^\s@:,]+@[^\s@:,]+\.[a-z]{2,}$/i.test(email)) {
 }
 
 const secret = base32Encode(crypto.getRandomValues(new Uint8Array(20)));
-const label = encodeURIComponent(`Alitaptap:${email}`);
-const link = `otpauth://totp/${label}?secret=${secret}&issuer=Alitaptap&algorithm=SHA1&digits=6&period=30`;
+const link = totpLink(email, secret);
 
 console.log(`
 Add this to SUPERADMINS or MODERATORS, the admin app's secrets (separate several with commas):

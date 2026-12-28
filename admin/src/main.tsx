@@ -1,13 +1,13 @@
 import '@fontsource-variable/plus-jakarta-sans';
 import './admin.css';
-import { StrictMode, useEffect, useState, type ReactNode } from 'react';
+import { StrictMode, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBrowserRouter, Navigate, NavLink, Outlet, useRouteError } from 'react-router';
+import { createBrowserRouter, Link, Navigate, NavLink, Outlet, useLocation, useNavigationType, useRouteError } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { can, type Area, type StaffSession } from '../../shared/admin.ts';
 import { PageScrollbar } from '../../src/components/PageScrollbar.tsx';
 import { api, whenSignedOut } from './api.ts';
-import { ErrorNote, SessionContext, useSession } from './lib.tsx';
+import { ErrorNote, HeaderSlot, PageHeader, RefreshWaiting, SessionContext, useSession } from './lib.tsx';
 import AccountPage from './pages/AccountPage.tsx';
 import AccountsPage from './pages/AccountsPage.tsx';
 import ActivityPage from './pages/ActivityPage.tsx';
@@ -24,7 +24,7 @@ const NAV: { to: string; label: string; area: Area; icon: ReactNode }[] = [
     label: 'Overview',
     area: 'overview',
     icon: (
-      <svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <rect x="3" y="3" width="7" height="9" rx="1.5" />
         <rect x="14" y="3" width="7" height="5" rx="1.5" />
         <rect x="14" y="12" width="7" height="9" rx="1.5" />
@@ -37,7 +37,7 @@ const NAV: { to: string; label: string; area: Area; icon: ReactNode }[] = [
     label: 'Review queue',
     area: 'review',
     icon: (
-      <svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M9 11l3 3L22 4" />
         <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
       </svg>
@@ -48,7 +48,7 @@ const NAV: { to: string; label: string; area: Area; icon: ReactNode }[] = [
     label: 'Memorials',
     area: 'memorials',
     icon: (
-      <svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="3" />
         <path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1" />
       </svg>
@@ -59,7 +59,7 @@ const NAV: { to: string; label: string; area: Area; icon: ReactNode }[] = [
     label: 'Accounts',
     area: 'accounts',
     icon: (
-      <svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
         <circle cx="9" cy="7" r="4" />
         <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
@@ -71,7 +71,7 @@ const NAV: { to: string; label: string; area: Area; icon: ReactNode }[] = [
     label: 'Parks',
     area: 'parks',
     icon: (
-      <svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z" />
         <path d="M9 4v14M15 6v14" />
       </svg>
@@ -82,7 +82,7 @@ const NAV: { to: string; label: string; area: Area; icon: ReactNode }[] = [
     label: 'Activity log',
     area: 'activity',
     icon: (
-      <svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="9" />
         <path d="M12 7v5l3 2" />
       </svg>
@@ -90,45 +90,95 @@ const NAV: { to: string; label: string; area: Area; icon: ReactNode }[] = [
   },
 ];
 
+const WAITING_EVERY = 2 * 60_000;
+
+/** How many items wait for review: asked on every new page, after a decision, and every two minutes. */
+function useWaiting(pathname: string): [number, () => void] {
+  const [waiting, setWaiting] = useState(0);
+  const refresh = useCallback(() => {
+    // Only a number in the menu: if it cannot load, keep the last one.
+    api.waiting().then((answer) => setWaiting(answer.waiting), () => undefined);
+  }, []);
+  useEffect(refresh, [refresh, pathname]);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refresh();
+    }, WAITING_EVERY);
+    return () => clearInterval(timer);
+  }, [refresh]);
+  return [waiting, refresh];
+}
+
 function Shell() {
   const { staff, signOut } = useSession();
   const roleLabel = staff.role === 'superadmin' ? 'Superadmin' : 'Moderator';
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const nav = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  const how = useNavigationType();
+  const [waiting, refreshWaiting] = useWaiting(pathname);
+
+  useEffect(() => {
+    // A new page starts at its top; going back keeps the place.
+    if (how !== 'POP') window.scrollTo(0, 0);
+    // On phones the menu is one row that scrolls sideways: keep the open page's link in view.
+    const active = nav.current?.querySelector<HTMLElement>('a.active');
+    if (nav.current && active) nav.current.scrollLeft = active.offsetLeft - (nav.current.clientWidth - active.offsetWidth) / 2;
+  }, [pathname, how]);
+
   return (
     <div className="shell">
       <a className="skip" href="#main">Skip to content</a>
       <header className="topbar">
-        <div className="topbar-inner">
-          <div className="brand">
-            <img src="/favicon.svg" alt="" width={32} height={32} />
-            <span>
-              Alitaptap <strong>admin</strong>
-            </span>
-          </div>
-          <nav className="topnav" aria-label="Admin">
-            <ul>
-              {NAV.filter((item) => can(staff.role, item.area)).map((item) => (
-                <li key={item.to}>
-                  <NavLink to={item.to} end={item.to === '/'}>
-                    {item.icon}
-                    <span>{item.label}</span>
-                  </NavLink>
-                </li>
-              ))}
-            </ul>
-          </nav>
-          <div className="me">
-            <div className="me-who">
-              <span className="me-email" title={staff.email}>{staff.email}</span>
-              <span className="me-role">{roleLabel}</span>
-            </div>
-            <button type="button" className="btn btn-small" onClick={signOut}>
-              Sign out
-            </button>
-          </div>
+        <div className="brand">
+          <img src="/favicon.svg" alt="" width={32} height={32} />
+          <span>
+            Alitaptap <strong>admin</strong>
+          </span>
         </div>
+        <div className="topbar-page" ref={setSlot} />
+        <button type="button" className="btn btn-small topbar-signout" onClick={signOut}>
+          Sign out
+        </button>
       </header>
+      <aside className="sidebar">
+        <nav className="sidenav" aria-label="Admin" ref={nav}>
+          <ul>
+            {NAV.filter((item) => can(staff.role, item.area)).map((item) => (
+              <li key={item.to}>
+                <NavLink to={item.to} end={item.to === '/'} title={item.label}>
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {item.area === 'review' && waiting > 0 && (
+                    <strong className="nav-count">
+                      {waiting > 99 ? '99+' : waiting}
+                      <span className="sr-only"> waiting</span>
+                    </strong>
+                  )}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <div className="me">
+          <div className="me-who">
+            <span className="me-email" title={staff.email}>{staff.email}</span>
+            <span className="me-role">{roleLabel}</span>
+          </div>
+          <button type="button" className="btn btn-small" onClick={signOut} title="Sign out">
+            <svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
+            </svg>
+            <span>Sign out</span>
+          </button>
+        </div>
+      </aside>
       <main id="main" className="content" tabIndex={-1}>
-        <Outlet />
+        <HeaderSlot value={slot}>
+          <RefreshWaiting value={refreshWaiting}>
+            <Outlet />
+          </RefreshWaiting>
+        </HeaderSlot>
       </main>
     </div>
   );
@@ -157,11 +207,11 @@ function Crash() {
 
 function NotFound() {
   return (
-    <div className="page page-missing">
-      <h1>Not found</h1>
-      <p>
-        <NavLink to="/">Back to the start</NavLink>
-      </p>
+    <div className="page">
+      <PageHeader title="Not found" note="There is no page at this address." />
+      <div className="panel empty">
+        <Link to="/" className="btn btn-primary">Back to the start</Link>
+      </div>
     </div>
   );
 }

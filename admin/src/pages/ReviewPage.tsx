@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useContext, useState, type ReactNode } from 'react';
 import type { ReportTarget, ReviewDecision, ReviewMemorial, ReviewMessage, ReviewPhoto, ReviewQueue, ReviewReport } from '../../../shared/types.ts';
 import { api, ApiError, errorText } from '../api.ts';
-import { formatDateTime, HOLD_REASON_LABEL, place, REPORT_REASON_LABEL, SPECIES_LABEL, useLoad, useSession, useTitle, VISIBILITY_LABEL } from '../lib.tsx';
+import { ErrorNote, formatDateTime, formatNumber, HOLD_REASON_LABEL, Loading, PageHeader, place, RefreshWaiting, REPORT_REASON_LABEL, SPECIES_LABEL, useLoad, useSession, useTitle, VISIBILITY_LABEL } from '../lib.tsx';
 
 /**
  * The review queue (plan: "reports reach a review queue with a 24-hour target"): what the
@@ -12,11 +12,20 @@ const TARGET_HOURS = 24;
 
 type Item = { target: ReportTarget; id: string };
 
+const TABS = [
+  { value: 'all', label: 'All' },
+  { value: 'pet', label: 'Memorials' },
+  { value: 'photo', label: 'Photos' },
+  { value: 'message', label: 'Messages' },
+] as const;
+
 export default function ReviewPage() {
   useTitle('Review queue');
   const queue = useLoad(() => api.queue(), 'queue');
+  const refreshWaiting = useContext(RefreshWaiting);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  const [tab, setTab] = useState<(typeof TABS)[number]['value']>('all');
   const q = queue.data;
   const total = q ? q.memorials.length + q.photos.length + q.messages.length : 0;
 
@@ -43,119 +52,122 @@ export default function ReviewPage() {
       }
     } finally {
       setBusy(null);
+      refreshWaiting();
     }
   };
 
+  const count = { all: total, pet: q?.memorials.length ?? 0, photo: q?.photos.length ?? 0, message: q?.messages.length ?? 0 };
+
+  // One list, longest wait first, whatever kind each item is.
+  const rows: { since: string; target: ReportTarget; row: ReactNode }[] = q
+    ? [
+        ...q.memorials.map((item) => ({
+          since: item.since,
+          target: 'pet' as const,
+          row: (
+            <MemorialItem
+              key={`pet-${item.id}`}
+              item={item}
+              busy={busy === item.id}
+              onDecide={(d) => void decide({ target: 'pet', id: item.id }, d, d === 'keep' ? `${item.held ? 'Published' : 'Kept'}: ${item.name}.` : `Taken down: ${item.name}.`)}
+            />
+          ),
+        })),
+        ...q.photos.map((item) => ({
+          since: item.since,
+          target: 'photo' as const,
+          row: (
+            <PhotoItem
+              key={`photo-${item.id}`}
+              item={item}
+              busy={busy === item.id}
+              onDecide={(d) =>
+                void decide({ target: 'photo', id: item.id }, d, d === 'keep' ? `Kept: photo of ${item.name}.` : d === 'sensitive' ? `Kept, blurred: photo of ${item.name}.` : `Removed: photo of ${item.name}.`)
+              }
+            />
+          ),
+        })),
+        ...q.messages.map((item) => ({
+          since: item.since,
+          target: 'message' as const,
+          row: (
+            <MessageItem
+              key={`message-${item.id}`}
+              item={item}
+              busy={busy === item.id}
+              onDecide={(d) =>
+                void decide({ target: 'message', id: item.id }, d, d === 'keep' ? `${item.held ? 'Shown' : 'Kept'}: message on ${item.petName}.` : `Removed: message on ${item.petName}.`)
+              }
+            />
+          ),
+        })),
+      ]
+        .filter((r) => tab === 'all' || r.target === tab)
+        .toSorted((a, b) => Date.parse(a.since) - Date.parse(b.since))
+    : [];
+
   return (
-    <div className="page page-narrow">
-      <header className="page-head">
-        <div>
-          <h1>Review queue {q && <span className="count">{total}</span>}</h1>
-          <p className="muted">Oldest first. The aim is a decision within {TARGET_HOURS} hours.</p>
-        </div>
+    <div className="page">
+      <PageHeader title="Review queue" note={`The aim is a decision within ${TARGET_HOURS} hours.`}>
         <button type="button" className="btn" onClick={queue.reload} disabled={queue.loading}>
           Refresh
         </button>
-      </header>
+      </PageHeader>
       <p className="notice" role="status" aria-live="polite">{notice}</p>
-      {queue.error !== null && <p className="error-note" role="alert">{errorText(queue.error)}</p>}
-      {!q && queue.loading && <p className="muted" role="status">Loading…</p>}
-      {q && total === 0 && (
-        <div className="empty-card">
-          <strong>Nothing to review</strong>
-          <p className="muted">All reports and held items are clear.</p>
-        </div>
-      )}
-      {q && total > 0 && (
-        <nav className="queue-summary" aria-label="Queue sections">
-          {q.memorials.length > 0 && <a className="summary-pill" href="#queue-memorials">Memorials <strong>{q.memorials.length}</strong></a>}
-          {q.photos.length > 0 && <a className="summary-pill" href="#queue-photos">Photos <strong>{q.photos.length}</strong></a>}
-          {q.messages.length > 0 && <a className="summary-pill" href="#queue-messages">Messages <strong>{q.messages.length}</strong></a>}
-        </nav>
-      )}
-
-      {q && q.memorials.length > 0 && (
-        <section aria-labelledby="queue-memorials">
-          <h2 id="queue-memorials" className="section-title">Memorials ({q.memorials.length})</h2>
-          <ul className="queue">
-            {q.memorials.map((item) => (
-              <MemorialItem
-                key={item.id}
-                item={item}
-                busy={busy === item.id}
-                onDecide={(d) => void decide({ target: 'pet', id: item.id }, d, d === 'keep' ? `${item.held ? 'Published' : 'Kept'}: ${item.name}.` : `Taken down: ${item.name}.`)}
-              />
+      {queue.error !== null && <ErrorNote error={queue.error} onRetry={queue.reload} />}
+      {!q && queue.loading && <Loading />}
+      {q && (
+        <>
+          <div className="segmented tabs" role="group" aria-label="Kind of item">
+            {TABS.map(({ value, label }) => (
+              <button key={value} type="button" aria-pressed={tab === value} onClick={() => setTab(value)}>
+                {label} <span className="count">{formatNumber(count[value])}</span>
+              </button>
             ))}
-          </ul>
-        </section>
-      )}
-
-      {q && q.photos.length > 0 && (
-        <section aria-labelledby="queue-photos">
-          <h2 id="queue-photos" className="section-title">Photos ({q.photos.length})</h2>
-          <ul className="queue">
-            {q.photos.map((item) => (
-              <PhotoItem
-                key={item.id}
-                item={item}
-                busy={busy === item.id}
-                onDecide={(d) =>
-                  void decide({ target: 'photo', id: item.id }, d, d === 'keep' ? `Kept: photo of ${item.name}.` : d === 'sensitive' ? `Kept, blurred: photo of ${item.name}.` : `Removed: photo of ${item.name}.`)
-                }
-              />
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {q && q.messages.length > 0 && (
-        <section aria-labelledby="queue-messages">
-          <h2 id="queue-messages" className="section-title">Messages ({q.messages.length})</h2>
-          <ul className="queue">
-            {q.messages.map((item) => (
-              <MessageItem
-                key={item.id}
-                item={item}
-                busy={busy === item.id}
-                onDecide={(d) =>
-                  void decide({ target: 'message', id: item.id }, d, d === 'keep' ? `${item.held ? 'Shown' : 'Kept'}: message on ${item.petName}.` : `Removed: message on ${item.petName}.`)
-                }
-              />
-            ))}
-          </ul>
-        </section>
+          </div>
+          {rows.length === 0 ? (
+            <div className="panel empty">
+              <strong>Nothing to review</strong>
+              <p>{total === 0 ? 'All reports and held items are clear.' : 'Other kinds are still waiting.'}</p>
+            </div>
+          ) : (
+            <ul className="queue">{rows.map((r) => r.row)}</ul>
+          )}
+        </>
       )}
     </div>
   );
 }
 
-function Why({ held, holdReason, reports, since }: { held: boolean; holdReason?: string | null; reports: ReviewReport[]; since: string }) {
+/** Why it is here: the automatic check, visitors' reports, or both. */
+function Why({ held, holdReason, reports }: { held: boolean; holdReason?: string | null; reports: ReviewReport[] }) {
+  return (
+    <ul className="why">
+      {held && (
+        <li>
+          <strong>Held by the automatic check</strong>
+          {holdReason && holdReason !== 'reports' ? ` · ${HOLD_REASON_LABEL[holdReason] ?? holdReason}` : ''}
+        </li>
+      )}
+      {reports.map((report, index) => (
+        <li key={index}>
+          <strong>Reported: {REPORT_REASON_LABEL[report.reason] ?? report.reason}</strong>
+          {report.details && <> · “{report.details}”</>}
+          <span className="muted"> · {formatDateTime(report.createdAt)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Wait({ since }: { since: string }) {
   const hours = Math.max(0, Math.floor((Date.now() - new Date(since).getTime()) / 3_600_000));
   const late = hours >= TARGET_HOURS;
   return (
-    <div className="why">
-      <p className={late ? 'wait late' : 'wait'}>
-        {hours < 1 ? 'Waiting less than an hour' : hours < 48 ? `Waiting ${hours} ${hours === 1 ? 'hour' : 'hours'}` : `Waiting ${Math.floor(hours / 24)} days`}
-        {late && ` · past the ${TARGET_HOURS}-hour aim`}
-      </p>
-      {held && (
-        <p>
-          <strong>Held by the automatic check</strong>
-          {holdReason && holdReason !== 'reports' ? ` · ${HOLD_REASON_LABEL[holdReason] ?? holdReason}` : ''}
-        </p>
-      )}
-      {reports.length > 0 && (
-        <ul className="reports">
-          {reports.map((report, index) => (
-            <li key={index}>
-              <strong>{REPORT_REASON_LABEL[report.reason] ?? report.reason}</strong>
-              {report.details && <> · “{report.details}”</>}
-              <span className="muted"> · {formatDateTime(report.createdAt)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <p className={late ? 'wait late' : 'wait'}>
+      {hours < 1 ? 'Waiting under an hour' : hours < 48 ? `Waiting ${hours} ${hours === 1 ? 'hour' : 'hours'}` : `Waiting ${Math.floor(hours / 24)} days`}
+      {late && <span>Past the {TARGET_HOURS}-hour aim</span>}
+    </p>
   );
 }
 
@@ -165,12 +177,12 @@ function Decisions({ busy, onDecide, options }: {
   options: { decision: ReviewDecision; label: string; tone: 'keep' | 'remove' | 'middle' }[];
 }) {
   return (
-    <div className="actions">
+    <div className="actions-stack">
       {options.map(({ decision, label, tone }) => (
         <button
           key={decision}
           type="button"
-          className={tone === 'remove' ? 'btn btn-danger' : tone === 'keep' ? 'btn btn-primary' : 'btn'}
+          className={tone === 'remove' ? 'btn btn-danger-quiet' : tone === 'keep' ? 'btn btn-primary' : 'btn'}
           onClick={() => onDecide(decision)}
           disabled={busy}
         >
@@ -194,14 +206,18 @@ function MemorialItem({ item, busy, onDecide }: { item: ReviewMemorial; busy: bo
   return (
     <li className="queue-item">
       <div className="queue-media">
-        {item.photo ? <img src={item.photo.small} alt="" width={96} height={96} /> : <span className="thumb-empty large" aria-hidden="true" />}
+        {item.photo ? <img src={item.photo.large} alt={`Photo of ${item.name}`} width={160} height={160} /> : <span className="thumb-empty">No photo</span>}
       </div>
       <div className="queue-body">
-        <h3>{item.name}</h3>
+        <span className="badge">Memorial</span>
+        <h2>{item.name}</h2>
         <p className="muted">{[item.breed ?? SPECIES_LABEL[item.species], place(item.place), VISIBILITY_LABEL[item.visibility]].join(' · ')}</p>
         {item.story && <p className="story">{item.story}</p>}
         {item.favouriteLabel && <p className="muted">Favourite: {item.favouriteLabel}</p>}
-        <Why held={item.held} reports={item.reports} since={item.since} />
+        <Why held={item.held} reports={item.reports} />
+      </div>
+      <div className="queue-side">
+        <Wait since={item.since} />
         <Decisions
           busy={busy}
           onDecide={onDecide}
@@ -218,15 +234,19 @@ function MemorialItem({ item, busy, onDecide }: { item: ReviewMemorial; busy: bo
 function PhotoItem({ item, busy, onDecide }: { item: ReviewPhoto; busy: boolean; onDecide: (d: ReviewDecision) => void }) {
   return (
     <li className="queue-item">
-      <div className="queue-media large">
-        <img src={item.large} alt={`Photo of ${item.name}`} width={240} height={240} />
+      <div className="queue-media">
+        <img src={item.large} alt={`Photo of ${item.name}`} width={160} height={160} />
       </div>
       <div className="queue-body">
-        <h3>
+        <span className="badge">Photo</span>
+        <h2>
           Photo of <SiteLink slug={item.slug}>{item.name}</SiteLink>
-        </h3>
+        </h2>
         {item.sensitive && <p className="muted">The owner marked it sensitive (shown blurred).</p>}
-        <Why held={item.held} reports={item.reports} since={item.since} />
+        <Why held={item.held} reports={item.reports} />
+      </div>
+      <div className="queue-side">
+        <Wait since={item.since} />
         <Decisions
           busy={busy}
           onDecide={onDecide}
@@ -243,16 +263,20 @@ function PhotoItem({ item, busy, onDecide }: { item: ReviewPhoto; busy: boolean;
 
 function MessageItem({ item, busy, onDecide }: { item: ReviewMessage; busy: boolean; onDecide: (d: ReviewDecision) => void }) {
   return (
-    <li className="queue-item">
+    <li className="queue-item no-media">
       <div className="queue-body">
-        <h3>
+        <span className="badge">Message</span>
+        <h2>
           Message on <SiteLink slug={item.slug}>{item.petName}</SiteLink>
-        </h3>
+        </h2>
         <blockquote className="quote">
           <p>{item.text}</p>
           <footer className="muted">{item.author ?? 'Anonymous'}</footer>
         </blockquote>
-        <Why held={item.held} holdReason={item.holdReason} reports={item.reports} since={item.since} />
+        <Why held={item.held} holdReason={item.holdReason} reports={item.reports} />
+      </div>
+      <div className="queue-side">
+        <Wait since={item.since} />
         <Decisions
           busy={busy}
           onDecide={onDecide}

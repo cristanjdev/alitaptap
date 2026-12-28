@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SupabaseStaffStore } from '../../admin/worker/store.ts';
 import type { CoreEnv } from '../../worker/env.ts';
 import { SupabaseError, SupabaseStore } from '../../worker/supabase-store.ts';
 
@@ -30,5 +31,11 @@ describe('calling the database', () => {
     await store.deleteAccount('00000000-0000-4000-8000-000000000001');
     expect(keys).toEqual(['sb_anon', 'sb_service']);
     await expect(store.parkList()).rejects.toBeInstanceOf(SupabaseError);
+  });
+
+  it('accepts the empty answer of a function that returns nothing, as recording a staff sign-in does', async () => {
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 204 }));
+    const actor = { id: '00000000-0000-4000-8000-000000000001', email: 'admin@example.com', role: 'superadmin' as const };
+    await expect(new SupabaseStaffStore(env).record(actor, 'staff.sign_in')).resolves.toBeUndefined();
   });
 });

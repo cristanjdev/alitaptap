@@ -1,8 +1,8 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
+import { GROVE_SIZE, type ParkList } from '../../../shared/types.ts';
 import { getPlace, ISLAND_PARKS, parkName, PLACES, type ParkLayout } from '../../../shared/places.ts';
-import type { ParkList } from '../../../shared/types.ts';
 import { api, errorText } from '../api.ts';
-import { ErrorNote, formatNumber, useLoad, useTitle } from '../lib.tsx';
+import { ErrorNote, formatNumber, Loading, PageHeader, SearchBox, useKeepFresh, useLoad, useTitle } from '../lib.tsx';
 
 const GROUP_LABEL: Record<string, string> = { luzon: 'Luzon', visayas: 'Visayas', mindanao: 'Mindanao' };
 
@@ -10,6 +10,15 @@ const LAYOUTS: { value: ParkLayout; title: string; hint: string }[] = [
   { value: 'province', title: 'One park per province', hint: '101 parks: every province and Metro Manila city, plus abroad.' },
   { value: 'island', title: 'Three island parks', hint: 'Luzon, Visayas and Mindanao, plus one for abroad and no place.' },
 ];
+
+const amount = (n: number, one: string, more: string) => `${formatNumber(n)} ${n === 1 ? one : more}`;
+
+/** Its trees, its pets, and the places left in the groves it has. A new grove opens when they are taken. */
+function counts({ lanterns, trees, groves }: ParkList['parks'][number]): string[] {
+  const pets = amount(lanterns, 'pet', 'pets');
+  if (trees === undefined || groves === undefined) return [pets];
+  return [amount(trees, 'tree', 'trees'), pets, amount(groves * GROVE_SIZE - lanterns, 'free space', 'free spaces')];
+}
 
 /**
  * Superadmins choose the park layout and close parks to new lanterns. Every memorial keeps a
@@ -23,8 +32,8 @@ export default function ParksPage() {
   const [notice, setNotice] = useState('');
   const [filter, setFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'closed'>('all');
-  const filterId = useId();
   const list = parks.data;
+  useKeepFresh(parks.reload, busy !== null);
 
   const run = async (key: string, action: () => Promise<ParkList>, done: string) => {
     setBusy(key);
@@ -53,19 +62,14 @@ export default function ParksPage() {
 
   return (
     <div className="page">
-      <header className="page-head">
-        <div>
-          <h1>Parks</h1>
-          <p className="muted">Changes reach the public pages within a minute.</p>
-        </div>
-      </header>
+      <PageHeader title="Parks" note="Changes reach the public pages within a minute." />
       <p className="notice" role="status" aria-live="polite">{notice}</p>
       {parks.error !== null && !list && <ErrorNote error={parks.error} onRetry={parks.reload} />}
-      {!list && parks.loading && <p className="muted" role="status">Loading…</p>}
+      {!list && parks.loading && <Loading />}
       {list && (
         <>
           <fieldset className="layouts" disabled={busy !== null}>
-            <legend className="label">Layout</legend>
+            <legend>Layout</legend>
             {LAYOUTS.map((layout) => {
               const active = list.layout === layout.value;
               return (
@@ -78,53 +82,42 @@ export default function ParksPage() {
                     checked={active}
                     onChange={() => void run('layout', () => api.setLayout(layout.value), `Switched to ${layout.title.toLowerCase()}.`)}
                   />
+                  <span className="layout-dot" aria-hidden="true" />
                   <span className="layout-text">
                     <span className="layout-head">
                       <strong>{layout.title}</strong>
                       {active && <span className="badge badge-published">Active</span>}
                     </span>
-                    <span className="muted small">{layout.hint}</span>
+                    <span className="muted">{layout.hint}</span>
                   </span>
                 </label>
               );
             })}
           </fieldset>
 
-          <section className="panel">
+          <section className="list-card">
             <div className="panel-head">
-              <div>
-                <h2>Open and closed</h2>
-                <p className="muted">
-                  A closed park keeps its lanterns but hangs no new ones; new memorials wait and hang oldest first when it opens.{' '}
-                  <strong>{closed === 0 ? 'All parks are open.' : `${closed} ${closed === 1 ? 'park is' : 'parks are'} closed.`}</strong>
-                </p>
-              </div>
+              <h2>Open and closed</h2>
+              <p className="muted">Closed parks keep their lanterns but take no new ones.</p>
+            </div>
+            <div className="toolbar">
+              {list.layout === 'province' && (
+                <SearchBox value={filter} onChange={setFilter} label="Find a park" placeholder="Province or city" maxLength={40} wait={0} />
+              )}
               <div className="segmented" role="group" aria-label="Filter parks by status">
-                {(['all', 'open', 'closed'] as const).map((status) => (
-                  <button
-                    key={status}
-                    type="button"
-                    aria-pressed={statusFilter === status}
-                    onClick={() => setStatusFilter(status)}
-                  >
-                    {status === 'all' ? 'All' : status === 'open' ? 'Open' : `Closed (${closed})`}
+                {(
+                  [
+                    ['all', 'All', list.parks.length],
+                    ['open', 'Open', list.parks.length - closed],
+                    ['closed', 'Closed', closed],
+                  ] as const
+                ).map(([status, label, count]) => (
+                  <button key={status} type="button" aria-pressed={statusFilter === status} onClick={() => setStatusFilter(status)}>
+                    {label} <span className="count">{formatNumber(count)}</span>
                   </button>
                 ))}
               </div>
             </div>
-            {list.layout === 'province' && (
-              <div className="parks-search">
-                <label className="sr-only" htmlFor={filterId}>Find a park</label>
-                <input
-                  id={filterId}
-                  type="search"
-                  placeholder="Find a province or city park…"
-                  value={filter}
-                  maxLength={40}
-                  onChange={(e) => setFilter(e.target.value)}
-                />
-              </div>
-            )}
             {shown.length === 0 && <p className="empty">No parks match that filter.</p>}
             <ul className="park-list">
               {shown.map((park) => {
@@ -145,8 +138,8 @@ export default function ParksPage() {
                       />
                       <span className="park-info">
                         <span className="park-name">{name}</span>
-                        <span className="muted small">
-                          {[group ? GROUP_LABEL[group] : null, `${formatNumber(park.lanterns)} ${park.lanterns === 1 ? 'lantern' : 'lanterns'}`].filter(Boolean).join(' · ')}
+                        <span className="muted">
+                          {[group ? GROUP_LABEL[group] : null, ...counts(park)].filter(Boolean).join(' · ')}
                         </span>
                       </span>
                       <span className="park-ctrl">

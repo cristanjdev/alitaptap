@@ -92,7 +92,7 @@ const actorJson = (actor: Actor) => ({ id: actor.id, email: actor.email, role: a
 // Supabase
 // ---------------------------------------------------------------------------------------
 
-class SupabaseStaffStore extends SupabaseStore implements StaffStore {
+export class SupabaseStaffStore extends SupabaseStore implements StaffStore {
   stats(days: number) {
     return this.rpc<AdminStats>('admin_stats', { p_days: days }, true);
   }

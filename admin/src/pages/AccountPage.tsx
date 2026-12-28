@@ -7,11 +7,14 @@ import {
   ErrorNote,
   formatDate,
   formatDateTime,
+  formatNumber,
+  Loading,
+  PageHeader,
   SPECIES_LABEL,
   StatusBadge,
   useLoad,
   useTitle,
-  VISIBILITY_LABEL,
+  VISIBILITY_SHORT,
 } from '../lib.tsx';
 
 type Pending = 'reveal' | 'block' | 'unblock' | 'delete';
@@ -29,98 +32,123 @@ export default function AccountPage() {
   if (account.error !== null && !a) {
     return (
       <div className="page">
-        <p><Link to="/accounts" className="back-link">← Accounts</Link></p>
+        <PageHeader title="Account" back={{ to: '/accounts', label: 'Accounts' }} />
         <ErrorNote error={account.error} onRetry={account.reload} />
       </div>
     );
   }
-  if (!a) return <div className="page"><p className="muted" role="status">Loading…</p></div>;
+  if (!a) {
+    return (
+      <div className="page">
+        <PageHeader title="Account" back={{ to: '/accounts', label: 'Accounts' }} />
+        <Loading />
+      </div>
+    );
+  }
 
   return (
     <div className="page">
-      <p><Link to="/accounts" className="back-link">← Accounts</Link></p>
-      <header className="page-head">
-        <div>
-          <h1 className="break-anywhere">{email ?? a.email}</h1>
-          <p className="muted">
-            Joined {formatDate(a.createdAt)} · last signed in {formatDateTime(a.lastSignInAt)}
-          </p>
-          {a.blocked && (
-            <p className="blocked-note">
-              <span className="badge badge-hidden">Blocked</span> since {formatDateTime(a.blocked.at)}
-              {a.blocked.reason && <span className="muted"> · “{a.blocked.reason}”</span>}
-            </p>
-          )}
-        </div>
-      </header>
-
+      <PageHeader
+        title={email ?? a.email}
+        note={`Joined ${formatDate(a.createdAt)} · last signed in ${formatDateTime(a.lastSignInAt)}`}
+        back={{ to: '/accounts', label: 'Accounts' }}
+      />
       <p className="notice" role="status" aria-live="polite">{notice}</p>
-
-      <section className="panel">
-        <h2>Actions</h2>
-        <div className="actions">
-          {!email && (
-            <button type="button" className="btn" onClick={() => setPending('reveal')}>Show full email</button>
-          )}
-          {a.blocked ? (
-            <button type="button" className="btn btn-primary" onClick={() => setPending('unblock')}>Unblock</button>
-          ) : (
-            <button type="button" className="btn btn-warn" onClick={() => setPending('block')}>Block</button>
-          )}
-          <button type="button" className="btn btn-danger" onClick={() => setPending('delete')}>Delete account</button>
-        </div>
-        <p className="muted small">
-          A blocked account can still sign in, download and delete what it made, but cannot make, change or share memorials. Showing the full email is recorded with your reason.
+      {a.blocked && (
+        <p className="error-note">
+          <strong>Blocked</strong> since {formatDateTime(a.blocked.at)}
+          {a.blocked.reason && ` · “${a.blocked.reason}”`}
         </p>
-      </section>
+      )}
 
-      <div className="columns">
-        <section className="panel">
-          <h2>Memorials they made <span className="muted small">({a.memorials.length})</span></h2>
-          {a.memorials.length === 0 ? (
-            <p className="muted">None.</p>
-          ) : (
-            <ul className="item-list">
-              {a.memorials.map((m) => (
-                <li key={m.id}>
-                  <Link to={`/memorials/${m.id}`} className="item-row">
-                    <span className="item-row-main">
-                      <strong>{m.name}</strong>
-                      <span className="muted small">{SPECIES_LABEL[m.species]} · {VISIBILITY_LABEL[m.visibility]} · {formatDate(m.createdAt)}</span>
-                    </span>
-                    <StatusBadge status={m.status} />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-        <section className="panel">
-          <h2>Family of <span className="muted small">({a.familyOf.length})</span></h2>
-          {a.familyOf.length === 0 ? (
-            <p className="muted">None.</p>
-          ) : (
-            <ul className="item-list">
-              {a.familyOf.map((m) => (
-                <li key={m.id}>
-                  <Link to={`/memorials/${m.id}`} className="item-row">
-                    <span className="item-row-main">
-                      <strong>{m.name}</strong>
-                      <span className="muted small">Joined {formatDate(m.joinedAt)}</span>
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="muted small panel-foot-note">Date reminders on: <strong>{a.reminders}</strong></p>
-        </section>
+      <div className="detail">
+        <div className="detail-side">
+          <section className="panel">
+            <h2>Summary</h2>
+            <dl className="figures">
+              <div>
+                <dt>Status</dt>
+                <dd><span className={a.blocked ? 'badge badge-hidden' : 'badge badge-published'}>{a.blocked ? 'Blocked' : 'Active'}</span></dd>
+              </div>
+              <div><dt>Memorials</dt><dd>{formatNumber(a.memorials.length)}</dd></div>
+              <div><dt>Family of</dt><dd>{formatNumber(a.familyOf.length)}</dd></div>
+              <div><dt>Date reminders on</dt><dd>{formatNumber(a.reminders)}</dd></div>
+            </dl>
+          </section>
+
+          <section className="panel">
+            <h2>Actions</h2>
+            <div className="actions-stack">
+              {!email && (
+                <button type="button" className="btn" onClick={() => setPending('reveal')}>Show full email</button>
+              )}
+              {a.blocked ? (
+                <button type="button" className="btn btn-primary" onClick={() => setPending('unblock')}>Unblock</button>
+              ) : (
+                <button type="button" className="btn" onClick={() => setPending('block')}>Block</button>
+              )}
+              <button type="button" className="btn btn-danger-quiet" onClick={() => setPending('delete')}>Delete account</button>
+            </div>
+          </section>
+        </div>
+
+        <div className="detail-main">
+          <section className="panel">
+            <h2>Memorials</h2>
+            {a.memorials.length === 0 ? (
+              <p className="muted">None yet.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data">
+                  <thead>
+                    <tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Visibility</th><th scope="col">Created</th></tr>
+                  </thead>
+                  <tbody>
+                    {a.memorials.map((m) => (
+                      <tr key={m.id}>
+                        <td data-primary="true">
+                          <Link to={`/memorials/${m.id}`} className="primary-link">{m.name}</Link> <span className="muted">{SPECIES_LABEL[m.species]}</span>
+                        </td>
+                        <td data-label="Status"><StatusBadge status={m.status} /></td>
+                        <td data-label="Visibility">{VISIBILITY_SHORT[m.visibility]}</td>
+                        <td data-label="Created" className="nowrap">{formatDate(m.createdAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="panel">
+            <h2>Family of</h2>
+            {a.familyOf.length === 0 ? (
+              <p className="muted">None yet.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data">
+                  <thead>
+                    <tr><th scope="col">Name</th><th scope="col">Joined</th></tr>
+                  </thead>
+                  <tbody>
+                    {a.familyOf.map((m) => (
+                      <tr key={m.id}>
+                        <td data-primary="true"><Link to={`/memorials/${m.id}`} className="primary-link">{m.name}</Link></td>
+                        <td data-label="Joined" className="nowrap">{formatDate(m.joinedAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="panel">
+            <h2>Staff changes</h2>
+            <History entries={a.history} empty="No staff changes yet." />
+          </section>
+        </div>
       </div>
-
-      <section className="panel">
-        <h2>Staff changes</h2>
-        <History entries={a.history} empty="No staff changes yet." />
-      </section>
 
       {pending && (
         <ConfirmDialog

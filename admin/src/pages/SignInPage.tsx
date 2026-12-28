@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 import type { Staff } from '../../../shared/admin.ts';
-import { api } from '../api.ts';
+import { api, ApiError } from '../api.ts';
 import { ErrorNote, useTitle } from '../lib.tsx';
 
 type View = 'sign-in' | 'reset-email' | 'reset';
@@ -8,7 +8,7 @@ type View = 'sign-in' | 'reset-email' | 'reset';
 const digits = (value: string) => value.replace(/\D/g, '').slice(0, 6);
 
 /**
- * Staff sign in with their password and the code their authenticator app shows. Setting a
+ * Staff sign in with their password, then the code their authenticator app shows. Setting a
  * password the first time, or a forgotten one, takes an email code plus the authenticator
  * code. The page never says whether an address is staff.
  */
@@ -68,30 +68,60 @@ function useSubmit() {
   return { busy, error, run };
 }
 
+/** Email and password first; the authenticator code is asked for only once they are right. */
 function SignInForm(props: {
   email: string;
   setEmail: (v: string) => void;
   onSignedIn: (staff: Staff) => void;
   onForgot: () => void;
 }) {
-  const { email, setEmail } = props;
   const [password, setPassword] = useState('');
-  const [totp, setTotp] = useState('');
+  const [step, setStep] = useState<'password' | 'code'>('password');
+
+  if (step === 'code') {
+    return (
+      <CodeStep
+        email={props.email.trim()}
+        password={password}
+        onSignedIn={props.onSignedIn}
+        onBack={() => setStep('password')}
+      />
+    );
+  }
+  return (
+    <PasswordStep
+      email={props.email}
+      setEmail={props.setEmail}
+      password={password}
+      setPassword={setPassword}
+      onPassed={() => setStep('code')}
+      onForgot={props.onForgot}
+    />
+  );
+}
+
+function PasswordStep(props: {
+  email: string;
+  setEmail: (v: string) => void;
+  password: string;
+  setPassword: (v: string) => void;
+  onPassed: () => void;
+  onForgot: () => void;
+}) {
+  const { email, setEmail, password, setPassword } = props;
   const { busy, error, run } = useSubmit();
-  const ids = { email: useId(), password: useId(), totp: useId() };
+  const ids = { email: useId(), password: useId() };
 
   const submit = (event: FormEvent) =>
     run(event, async () => {
-      const { staff } = await api.signIn(email.trim(), password, totp);
-      props.onSignedIn(staff);
+      await api.checkPassword(email.trim(), password);
+      props.onPassed();
     });
 
   return (
     <form className="signin-form" onSubmit={(e) => void submit(e)}>
-      <div className="signin-head">
-        <h1>Sign in</h1>
-        <p className="muted">Enter your staff email, password and 6-digit authenticator code.</p>
-      </div>
+      <h1>Sign in</h1>
+      <p className="signin-note">Use your staff email and password.</p>
 
       <div className="signin-field">
         <label className="label" htmlFor={ids.email}>Email</label>
@@ -103,32 +133,55 @@ function SignInForm(props: {
         <PasswordInput id={ids.password} value={password} onChange={setPassword} autoComplete="current-password" />
       </div>
 
-      <div className="signin-field">
-        <label className="label" htmlFor={ids.totp}>Authenticator code</label>
-        <input
-          id={ids.totp}
-          className="code"
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          placeholder="000000"
-          value={totp}
-          onChange={(e) => setTotp(digits(e.target.value))}
-          required
-        />
-      </div>
-
       {error !== null && <ErrorNote error={error} />}
 
-      <button type="submit" className="btn btn-primary btn-block" disabled={busy || !email.trim() || !password || totp.length !== 6}>
-        {busy ? 'Checking…' : 'Sign in'}
+      <button type="submit" className="btn btn-primary btn-block" disabled={busy || !email.trim() || !password}>
+        {busy ? 'Checking…' : 'Continue'}
       </button>
 
       <div className="signin-foot">
         <button type="button" className="signin-alt" onClick={props.onForgot}>
-          First time, or forgot your password?
+          Set or reset password
         </button>
       </div>
+    </form>
+  );
+}
 
+function CodeStep(props: { email: string; password: string; onSignedIn: (staff: Staff) => void; onBack: () => void }) {
+  const [totp, setTotp] = useState('');
+  const { busy, error, run } = useSubmit();
+
+  const submit = (event: FormEvent) =>
+    run(event, async () => {
+      try {
+        const { staff } = await api.signIn(props.email, props.password, totp);
+        props.onSignedIn(staff);
+      } catch (cause) {
+        setTotp('');
+        // The password was right a moment ago, so what is wrong now is the code.
+        throw cause instanceof ApiError && cause.code === 'bad_sign_in' ? new ApiError(cause.status, 'bad_totp') : cause;
+      }
+    });
+
+  return (
+    <form className="signin-form" onSubmit={(e) => void submit(e)}>
+      <h1>Authenticator code</h1>
+      <p className="signin-note">Enter the 6-digit code from your app.</p>
+
+      <div className="signin-field">
+        <input aria-label="Authenticator code" className="code" inputMode="numeric" autoComplete="one-time-code" placeholder="000000" value={totp} onChange={(e) => setTotp(digits(e.target.value))} required autoFocus />
+      </div>
+
+      {error !== null && <ErrorNote error={error} />}
+
+      <button type="submit" className="btn btn-primary btn-block" disabled={busy || totp.length !== 6}>
+        {busy ? 'Checking…' : 'Sign in'}
+      </button>
+
+      <div className="signin-foot">
+        <button type="button" className="signin-alt" onClick={props.onBack}>Back</button>
+      </div>
     </form>
   );
 }
@@ -146,10 +199,8 @@ function ResetEmailForm(props: { email: string; setEmail: (v: string) => void; o
 
   return (
     <form className="signin-form" onSubmit={(e) => void submit(e)}>
-      <div className="signin-head">
-        <h1>Set your password</h1>
-        <p className="muted">We email you a 6-digit code. You will also need your authenticator app.</p>
-      </div>
+      <h1>Set your password</h1>
+      <p className="signin-note">We will email you a 6-digit code.</p>
 
       <div className="signin-field">
         <label className="label" htmlFor={id}>Email</label>
@@ -164,7 +215,7 @@ function ResetEmailForm(props: { email: string; setEmail: (v: string) => void; o
 
       <div className="signin-foot">
         <button type="button" className="signin-alt" onClick={props.onBack}>
-          Back to sign in
+          Back
         </button>
       </div>
     </form>
@@ -189,12 +240,8 @@ function ResetForm(props: { email: string; onSignedIn: (staff: Staff) => void; o
 
   return (
     <form className="signin-form" onSubmit={(e) => void submit(e)}>
-      <div className="signin-head">
-        <h1>Set your password</h1>
-        <p className="muted">
-          If <strong>{email}</strong> is a staff address, a 6-digit code is on its way.
-        </p>
-      </div>
+      <h1>Set your password</h1>
+      <p className="signin-note">If you are staff, a code is in your email.</p>
 
       <div className="signin-codes">
         <div className="signin-field">
@@ -226,7 +273,7 @@ function ResetForm(props: { email: string; onSignedIn: (staff: Staff) => void; o
         className="btn btn-primary btn-block"
         disabled={busy || code.length !== 6 || totp.length !== 6 || [...password].length < 12 || again !== password}
       >
-        {busy ? 'Saving…' : 'Set password and sign in'}
+        {busy ? 'Saving…' : 'Set password'}
       </button>
 
       <div className="signin-foot">

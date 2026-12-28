@@ -2,7 +2,7 @@
  * The admin app (admin/): what its Worker answers and its pages show. Two roles: superadmins
  * see and manage everything; moderators work the review queue only.
  */
-import type { ParkList, Species, Visibility } from './types.ts';
+import type { ParkList, ReviewQueue, Species, Visibility } from './types.ts';
 
 export type StaffRole = 'superadmin' | 'moderator';
 
@@ -151,11 +151,15 @@ export interface AdminAccount {
   history: AuditEntry[];
 }
 
+/** How many items wait for a decision. */
+export const waitingIn = (queue: ReviewQueue): number => queue.memorials.length + queue.photos.length + queue.messages.length;
+
 /** Plain words for the activity log. */
 export const ACTION_LABELS: Record<string, string> = {
   'staff.sign_in': 'Signed in',
   'staff.sign_out': 'Signed out',
   'staff.password_set': 'Set a new password',
+  'staff.authenticator_shown': 'Viewed their authenticator QR code',
   'memorial.update': 'Changed a memorial',
   'memorial.delete': 'Deleted a memorial',
   'account.reveal_email': 'Looked at an email address',

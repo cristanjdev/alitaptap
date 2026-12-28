@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { AdminAccount, AdminAccountRow, AdminMemorial, AdminMemorialRow, AdminStats, AuditEntry, Page } from '../../shared/admin.ts';
 import type { MadeMemorial, Memorial, MessageResult, OwnPet, ReviewQueue } from '../../shared/types.ts';
 import type { AdminEnv } from '../../admin/worker/env.ts';
+import { checkWaits, sendReviewAlert } from '../../admin/worker/review-alert.ts';
 import { DEV_SUPERADMIN, DEV_TOTP_SECRET, STAFF_COOKIE } from '../../admin/worker/staff.ts';
+import { outbox } from '../../worker/email.ts';
 import { currentTotp } from '../../worker/totp.ts';
 import { Browser, fullPhoto, memorialForm } from './helpers.ts';
 import { DEV_PASSWORD } from '../../admin/worker/passwords.ts';
@@ -97,6 +99,56 @@ describe('staff sign-in', () => {
     // Taken off the list: the session stops working on the next request.
     expect((await again.call('/api/session')).body).toMatchObject({ staff: null });
     expect((await again.call('/api/stats')).status).toBe(401);
+  });
+
+  it('checks the password before asking for the code, without signing in or saying who is staff', async () => {
+    const browser = new StaffBrowser();
+    const first = (email: string, password: string, env = adminEnv) => browser.call('/api/auth/password', { json: { email, password }, env });
+    const right = await first(DEV_SUPERADMIN, DEV_PASSWORD);
+    expect(right).toMatchObject({ status: 200, body: { ok: true } });
+    expect(right.headers.get('Set-Cookie')).toBeNull();
+    expect((await browser.call('/api/stats')).status).toBe(401);
+
+    const refused = { status: 400, body: { error: 'bad_password' } };
+    expect(await first(DEV_SUPERADMIN, 'wrong password here')).toMatchObject(refused);
+    expect(await first('someone@example.com', DEV_PASSWORD)).toMatchObject(refused);
+    // The right password on an account that is not staff gets the same answer.
+    const others = { ...adminEnv, SUPERADMINS: `other-admin@example.com:${DEV_TOTP_SECRET}` } as AdminEnv;
+    expect(await first(DEV_SUPERADMIN, DEV_PASSWORD, others)).toMatchObject(refused);
+  });
+
+  it('never hands out an authenticator secret, not even for the password', async () => {
+    const browser = new StaffBrowser();
+    const json = { email: DEV_SUPERADMIN, password: DEV_PASSWORD, code: '000000' };
+    for (const path of ['/api/auth/authenticator', '/api/auth/authenticator/start', '/api/auth/password']) {
+      expect(JSON.stringify((await browser.call(path, { json })).body)).not.toContain(DEV_TOTP_SECRET);
+    }
+    expect((await browser.call('/api/auth/authenticator', { json })).status).not.toBe(200);
+  });
+
+  it('limits tries per step: a sign-in with a few slips goes through, guessing codes does not', async () => {
+    const email = 'slow-typist@example.com';
+    const used = new Map<string, number>();
+    const env = {
+      ...adminEnv,
+      MODERATORS: `${email}:${DEV_TOTP_SECRET}`,
+      AUTH_LIMITER: {
+        limit: async ({ key }: { key: string }) => {
+          used.set(key, (used.get(key) ?? 0) + 1);
+          return { success: used.get(key)! <= 6 };
+        },
+      },
+    } as unknown as AdminEnv;
+    await new StaffBrowser().signIn(email, env); // sets TEST_PASSWORD
+    const post = (path: string, more: Record<string, unknown>) => new StaffBrowser().call(`/api/auth/${path}`, { json: { email, password: TEST_PASSWORD, ...more }, env });
+
+    expect((await post('password', { password: 'wrong password here' })).status).toBe(400);
+    expect((await post('password', {})).status).toBe(200);
+    const bad = wrong(await nextTotp());
+    for (let i = 0; i < 6; i++) expect((await post('sign-in', { totp: bad })).status).toBe(400);
+    expect(await post('sign-in', { totp: await nextTotp() })).toMatchObject({ status: 429, body: { error: 'slow_down' } });
+    // Another address from the same network is held back too.
+    expect((await new StaffBrowser().call('/api/auth/sign-in', { json: { email: 'x@example.com', password: 'y', totp: '000000' }, env })).status).toBe(429);
   });
 
   it('signs out, and records signing in, setting a password and signing out', async () => {
@@ -231,6 +283,95 @@ describe('the review queue', () => {
     expect((await new Browser().call(`/api/memorials/${made.slug}`)).status).toBe(404);
     expect((await someone.call(`/api/memorials/${made.slug}`)).body).toMatchObject({ hidden: true, lantern: null });
     expect(((await someone.call('/api/me/memorials')).body as OwnPet[]).find((p) => p.slug === made.slug)!.status).toBe('hidden');
+  });
+});
+
+describe('photos and messages nobody reported', () => {
+  it('can be blurred or removed by staff from the memorial, and never by strangers', async () => {
+    const someone = await owner('unreported-owner@example.com');
+    const made = await make(someone, { ...PET, name: 'Unreported Pet' });
+    const visitor = new Browser();
+    await visitor.call('/api/session', { method: 'POST', json: { token: '' } });
+    await visitor.call(`/api/memorials/${made.slug}/messages`, { method: 'POST', json: { text: 'Good dog.', name: 'Ana' } });
+
+    const admin = await superadmin();
+    const path = `/api/memorials/${await idOf(made.slug)}`;
+    const read = async () => (await admin.call(path)).body as AdminMemorial;
+    const before = await read();
+    expect(before.reports).toEqual([]);
+    expect(before.photo).toMatchObject({ status: 'approved', sensitive: false });
+    const message = before.messages.find((m) => m.text === 'Good dog.')!;
+    expect(message.status).toBe('visible');
+
+    expect((await new StaffBrowser().call('/api/review', { json: { target: 'message', id: message.id, decision: 'remove' } })).status).toBe(401);
+    const decide = async (json: unknown) => (await admin.call('/api/review', { json })).status;
+    expect(await decide({ target: 'message', id: message.id, decision: 'remove' })).toBe(200);
+    expect(await decide({ target: 'photo', id: before.photo!.id, decision: 'sensitive' })).toBe(200);
+    expect(await read()).toMatchObject({ photo: { sensitive: true }, counts: { messages: 0 } });
+    expect(await decide({ target: 'photo', id: before.photo!.id, decision: 'remove' })).toBe(200);
+    expect((await read()).photo).toBeNull();
+    expect((await admin.call(before.photo!.large)).status).toBe(404);
+  });
+});
+
+describe('telling staff that something waits', () => {
+  const alert = (now: Date, env: AdminEnv = { ...adminEnv, ADMIN_URL: 'https://admin.example' }) => sendReviewAlert(env, now);
+  /** The next time after `from` that it is this hour in Manila. */
+  const nextAt = (hour: number, from: number) => {
+    const at = new Date(from);
+    at.setUTCHours((hour + 16) % 24, 10, 0, 0);
+    while (at.getTime() <= from) at.setUTCDate(at.getUTCDate() + 1);
+    return at;
+  };
+
+  it('counts what waits, for moderators too, and not for strangers', async () => {
+    const mod = await moderator();
+    const count = async () => ((await mod.call('/api/review/count')).body as { waiting: number }).waiting;
+    const before = await count();
+    const held = await make(await owner('count-owner@example.com'), { ...PET, name: 'Counted Pet', story: 'Ang gago ng kapitbahay.' }, {});
+    expect(await count()).toBe(before + 1);
+    await mod.call('/api/review', { json: { target: 'pet', id: await idOf(held.slug), decision: 'keep' } });
+    expect(await count()).toBe(before);
+    expect((await new StaffBrowser().call('/api/review/count')).status).toBe(401);
+  });
+
+  it('emails every staff member once, with counts and no names or texts', async () => {
+    await make(await owner('alert-owner@example.com'), { ...PET, name: 'Secret Name', story: 'Ang gago ng kapitbahay.' }, {});
+    // The 7 am run covers the night, whatever time the test runs at.
+    const morning = nextAt(7, Date.now() + 24 * 3_600_000);
+    outbox.length = 0;
+    expect(await alert(morning)).toEqual({ sent: 2 });
+    expect(outbox.map((e) => e.to)).toEqual(['admin@example.com', 'moderator@example.com']);
+    expect(outbox[0]!.subject).toMatch(/^\d+ items? waiting for review$/);
+    expect(outbox[0]!.text).toContain('https://admin.example/review');
+    expect(outbox[0]!.text).toContain('past the 24-hour aim');
+    expect(outbox[0]!.text + outbox[0]!.html).not.toMatch(/Secret Name|gago/);
+
+    // Later that day nothing new came in, so nothing is sent again.
+    expect(await alert(nextAt(8, morning.getTime()))).toEqual({ sent: 0, skipped: 'nothing_new' });
+    expect(outbox).toHaveLength(2);
+  });
+
+  it('writes once for each new item: within the hour by day, at 7 am for the night', () => {
+    const manila = (text: string) => new Date(`${text}+08:00`);
+    const due = (since: string, now: string) => checkWaits([manila(since).toISOString()], manila(now)).due;
+    expect(due('2026-12-10T11:30', '2026-12-10T12:10')).toBe(true);
+    expect(due('2026-12-10T11:30', '2026-12-10T13:10')).toBe(false);
+    // The last run of the day is at 20:10; what comes after it waits for the morning.
+    expect(due('2026-12-10T20:09', '2026-12-10T20:10')).toBe(true);
+    expect(due('2026-12-10T20:09', '2026-12-11T07:10')).toBe(false);
+    expect(due('2026-12-10T20:10', '2026-12-11T07:10')).toBe(true);
+    expect(due('2026-12-11T06:00', '2026-12-11T07:10')).toBe(true);
+    expect(due('2026-12-11T06:00', '2026-12-11T08:10')).toBe(false);
+    // Past the 24-hour aim: once each morning until it is decided.
+    expect(checkWaits([manila('2026-12-09T10:00').toISOString()], manila('2026-12-11T07:10'))).toEqual({ due: true, late: 1 });
+    expect(checkWaits([manila('2026-12-09T10:00').toISOString()], manila('2026-12-11T08:10'))).toEqual({ due: false, late: 1 });
+  });
+
+  it('stays quiet at night, and without a sender', async () => {
+    expect(await alert(nextAt(22, Date.now()))).toEqual({ sent: 0, skipped: 'outside_hours' });
+    const live = { ...adminEnv, TEST_MODE: false, ADMIN_URL: 'https://admin.example', SUPERADMINS: `a@example.com:${DEV_TOTP_SECRET}` } as AdminEnv;
+    expect(await alert(nextAt(12, Date.now()), live)).toEqual({ sent: 0, skipped: 'not_configured' });
   });
 });
 

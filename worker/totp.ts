@@ -41,6 +41,10 @@ export function base32Encode(bytes: Uint8Array): string {
   return out;
 }
 
+/** The link an authenticator app reads from a QR code to add the account. */
+export const totpLink = (email: string, secret: string): string =>
+  `otpauth://totp/${encodeURIComponent(`Alitaptap:${email}`)}?secret=${secret}&issuer=Alitaptap&algorithm=SHA1&digits=6&period=30`;
+
 export const totpStep = (now: number = Date.now()): number => Math.floor(now / 1000 / STEP_SECONDS);
 
 /** The code for one 30-second step: HMAC-SHA1 of the step number, truncated (RFC 4226). */

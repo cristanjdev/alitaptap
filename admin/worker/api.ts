@@ -1,4 +1,4 @@
-import { can, REASON_MAX, type Area, type Page } from '../../shared/admin.ts';
+import { can, REASON_MAX, waitingIn, type Area, type Page } from '../../shared/admin.ts';
 import { isParkCode, PARK_LAYOUTS, type ParkLayout } from '../../shared/places.ts';
 import { REPORT_TARGETS, REVIEW_DECISIONS, type ReportTarget, type ReviewDecision, type ReviewQueue, type Visibility } from '../../shared/types.ts';
 import { checkEmailCode, normalizeEmail, sendEmailCode } from '../../worker/auth.ts';
@@ -85,14 +85,34 @@ async function purge(env: AdminEnv, keys: string[], what: string) {
 
 const sixDigits = (value: unknown): string => (typeof value === 'string' ? value.replace(/\s+/g, '') : '');
 
+/** Counted per step, so the password step does not use up the tries of the code step. */
 async function limited(request: Request, env: AdminEnv, kind: string, email: string): Promise<boolean> {
-  return !(await allow(env.AUTH_LIMITER, `${kind}:${await hashKey(email)}`)) || !(await allow(env.AUTH_LIMITER, `ip:${clientIp(request)}`));
+  return !(await allow(env.AUTH_LIMITER, `${kind}:${await hashKey(email)}`)) || !(await allow(env.AUTH_LIMITER, `${kind}:ip:${clientIp(request)}`));
 }
 
 async function startSession(request: Request, env: AdminEnv, actor: Actor, action: `staff.${string}`): Promise<Response> {
   const { cookie, expiresAt } = await sessionCookie(request, env, actor);
   await getStaffStore(env).record(actor, action, { ip: await hashKey(clientIp(request)) });
   return ok({ staff: { email: actor.email, role: actor.role, expiresAt } }, { 'Set-Cookie': cookie });
+}
+
+/**
+ * POST /api/auth/password {email, password}: the sign-in page's first step, so a mistyped
+ * password shows before the code is asked for. It grants nothing: signIn checks everything
+ * again. A wrong password and an address that is not staff get the same answer, and the
+ * password is checked before the list so the time taken does not tell them apart either.
+ */
+async function checkFirstStep(request: Request, env: AdminEnv): Promise<Response> {
+  const body = await readJson(request);
+  const email = normalizeEmail(body.email);
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!email || !password) return apiError(400, 'bad_password');
+  if (await limited(request, env, 'password', email)) return apiError(429, 'slow_down');
+  const user = await checkPassword(env, email, password);
+  if (user === 'slow_down') return apiError(429, 'slow_down');
+  if (user === 'unavailable') return apiError(502, 'auth_unavailable');
+  if (user === 'bad_password' || !staffEntry(env, email)) return apiError(400, 'bad_password');
+  return ok({ ok: true });
 }
 
 /** POST /api/auth/sign-in {email, password, totp}: both right, or no session. */
@@ -189,6 +209,7 @@ export async function handleAdminApi(request: Request, env: AdminEnv): Promise<R
     return new Response(response.body, { status: response.status, headers });
   }
 
+  if (path === '/api/auth/password' && method === 'POST') return checkFirstStep(request, env);
   if (path === '/api/auth/sign-in' && method === 'POST') return signIn(request, env);
   if (path === '/api/auth/reset/start' && method === 'POST') return startReset(request, env);
   if (path === '/api/auth/reset' && method === 'POST') return resetPassword(request, env);
@@ -214,6 +235,13 @@ export async function handleAdminApi(request: Request, env: AdminEnv): Promise<R
     if (denied) return denied;
     const days = Number(params.get('days') ?? 30);
     return ok(await store.stats(Number.isFinite(days) ? Math.round(days) : 30));
+  }
+
+  // How many wait, for the number beside "Review queue"
+  if (path === '/api/review/count' && method === 'GET') {
+    const denied = need('review');
+    if (denied) return denied;
+    return ok({ waiting: waitingIn(await store.queue()) });
   }
 
   // Review queue: moderators too

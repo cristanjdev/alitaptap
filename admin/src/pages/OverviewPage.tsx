@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../api.ts';
 import { BarList, ColumnChart } from '../charts.tsx';
-import { compact, ErrorNote, formatNumber, useLoad, useTitle } from '../lib.tsx';
+import { compact, ErrorNote, formatNumber, Loading, PageHeader, useLoad, useTitle } from '../lib.tsx';
 
 const RANGES = [7, 30, 90] as const;
 
-/** The numbers: one headline, a row of tiles, then each daily series in its own chart. */
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+
+/** The numbers: the main totals, what waits for review, then each daily series in its own chart. */
 export default function OverviewPage() {
   useTitle('Overview');
   const [days, setDays] = useState<(typeof RANGES)[number]>(30);
@@ -15,108 +17,107 @@ export default function OverviewPage() {
 
   return (
     <div className="page">
-      <header className="page-head">
-        <h1>Overview</h1>
+      <PageHeader title="Overview" note="Totals now and daily activity, in Manila time.">
         <div className="segmented" role="group" aria-label="Date range">
           {RANGES.map((n) => (
             <button key={n} type="button" aria-pressed={days === n} onClick={() => setDays(n)}>
-              Last {n} days
+              {n} days
             </button>
           ))}
         </div>
-      </header>
+      </PageHeader>
 
-      {stats.error !== null && !data && <ErrorNote error={stats.error} onRetry={stats.reload} />}
-      {!data && stats.loading && <p className="muted" role="status">Loading…</p>}
+      {stats.error !== null && <ErrorNote error={stats.error} onRetry={stats.reload} />}
+      {!data && stats.loading && <Loading />}
 
       {data && (
-        <div className={stats.loading ? 'refreshing' : undefined}>
-          <section className="hero-card" aria-label="Memorials">
-            <div className="hero-main">
-              <p className="hero-label">Total memorials</p>
-              <p className="hero-value">{formatNumber(data.totals.memorials)}</p>
-            </div>
-            <dl className="hero-breakdown">
-              <div className="hero-stat">
-                <dt>In the parks</dt>
-                <dd>{formatNumber(data.totals.public)}</dd>
-              </div>
-              <div className="hero-stat">
-                <dt>Unlisted</dt>
-                <dd>{formatNumber(data.totals.unlisted)}</dd>
-              </div>
-              <div className="hero-stat">
-                <dt>Family only</dt>
-                <dd>{formatNumber(data.totals.familyOnly)}</dd>
-              </div>
-            </dl>
+        <div className={stats.loading ? 'stack refreshing' : 'stack'} aria-busy={stats.loading}>
+          <section className="stats" aria-label="Totals">
+            <Stat label="Memorials" value={data.totals.memorials} added={sum(data.series.memorials)} days={data.days.length} to="/memorials" />
+            <Stat label="Accounts" value={data.totals.accounts} added={sum(data.series.accounts)} days={data.days.length} to="/accounts" />
+            <Stat label="Lights" value={data.totals.lights} added={sum(data.series.lights)} days={data.days.length} />
+            <Stat label="Messages" value={data.totals.messages} added={sum(data.series.messages)} days={data.days.length} />
           </section>
 
-          <section className="tiles" aria-label="Totals">
-            <Tile label="Accounts" value={data.totals.accounts} note={data.totals.blocked ? `${formatNumber(data.totals.blocked)} blocked` : undefined} />
-            <Tile label="Lights" value={data.totals.lights} />
-            <Tile label="Messages" value={data.totals.messages} note={data.totals.heldMessages ? `${formatNumber(data.totals.heldMessages)} held` : undefined} />
-            <Tile label="Offerings" value={data.totals.sampaguita + data.totals.favourite} note={`${formatNumber(data.totals.sampaguita)} sampaguita`} />
-            <Tile label="Shares" value={data.totals.shares} />
-            <Tile label="Reminders on" value={data.totals.reminders} />
-            <Link to="/review" className="tile tile-link">
-              <span className="tile-head">
-                <span className="tile-label">To review</span>
-                <span className="tile-arrow" aria-hidden="true">→</span>
-              </span>
-              <span className="tile-value">{formatNumber(data.totals.openReports + data.totals.pending + data.totals.heldPhotos + data.totals.heldMessages)}</span>
-              <span className="muted">{formatNumber(data.totals.openReports)} reports · open queue</span>
-            </Link>
-            <Link to="/parks" className="tile tile-link">
-              <span className="tile-head">
-                <span className="tile-label">Parks</span>
-                <span className="tile-arrow" aria-hidden="true">→</span>
-              </span>
-              <span className="tile-value tile-word">{data.totals.parkLayout === 'island' ? 'Island parks' : 'Province parks'}</span>
-              <span className="muted">{data.totals.closedParks ? `${formatNumber(data.totals.closedParks)} closed` : 'All open'}</span>
-            </Link>
-          </section>
-
-          <h2 className="section-title">Each day, Manila time</h2>
-          <section className="chart-grid">
+          <div className="split">
             <ColumnChart title="New memorials" unit="memorials" days={data.days} values={data.series.memorials} />
+            <section className="panel">
+              <div className="panel-head">
+                <h2>Needs review</h2>
+                <Link to="/review">Open queue</Link>
+              </div>
+              <dl className="figures">
+                <Figure label="Open reports" value={data.totals.openReports} alert />
+                <Figure label="Memorials waiting" value={data.totals.pending} alert />
+                <Figure label="Photos held" value={data.totals.heldPhotos} alert />
+                <Figure label="Messages held" value={data.totals.heldMessages} alert />
+              </dl>
+            </section>
+          </div>
+
+          <section className="grid-2" aria-label="Daily activity">
             <ColumnChart title="New accounts" unit="accounts" days={data.days} values={data.series.accounts} />
             <ColumnChart title="Lights" unit="lights" days={data.days} values={data.series.lights} />
             <ColumnChart title="Messages" unit="messages" days={data.days} values={data.series.messages} />
             <ColumnChart title="Shares" unit="shares" days={data.days} values={data.series.shares} />
           </section>
 
-          <h2 className="section-title">Memorials now</h2>
-          <section className="chart-grid">
+          <div className="grid-3">
             <BarList
-              title="By state"
+              title="Memorials by status"
               rows={[
                 { label: 'Published', value: data.totals.published },
-                { label: 'Waiting for review', value: data.totals.pending },
+                { label: 'Waiting', value: data.totals.pending },
                 { label: 'Taken down', value: data.totals.hidden },
               ]}
             />
             <BarList
-              title="Published, by who can see them"
+              title="Published by visibility"
               rows={[
                 { label: 'Public', value: data.totals.public },
                 { label: 'Unlisted', value: data.totals.unlisted },
                 { label: 'Family only', value: data.totals.familyOnly },
               ]}
             />
-          </section>
+            <section className="panel">
+              <div className="panel-head">
+                <h2>Other totals</h2>
+                <Link to="/parks">{data.totals.parkLayout === 'island' ? 'Island parks' : 'Province parks'}</Link>
+              </div>
+              <dl className="figures">
+                <Figure label="Sampaguita" value={data.totals.sampaguita} />
+                <Figure label="Favourite offerings" value={data.totals.favourite} />
+                <Figure label="Shares" value={data.totals.shares} />
+                <Figure label="Date reminders on" value={data.totals.reminders} />
+                <Figure label="Blocked accounts" value={data.totals.blocked} />
+                <Figure label="Closed parks" value={data.totals.closedParks} />
+              </dl>
+            </section>
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-function Tile({ label, value, note }: { label: string; value: number; note?: string | undefined }) {
+function Stat({ label, value, added, days, to }: { label: string; value: number; added: number; days: number; to?: string }) {
+  const body = (
+    <>
+      <span className="stat-label">{label}</span>
+      <span className="stat-value" title={formatNumber(value)}>{compact(value)}</span>
+      <span className={added > 0 ? 'stat-note up' : 'stat-note'}>
+        {added > 0 ? `+${formatNumber(added)}` : 'None new'} in {days} days
+      </span>
+    </>
+  );
+  return to ? <Link to={to} className="panel stat">{body}</Link> : <div className="panel stat">{body}</div>;
+}
+
+function Figure({ label, value, alert }: { label: string; value: number; alert?: boolean }) {
   return (
-    <div className="tile">
-      <span className="tile-label">{label}</span>
-      <span className="tile-value" title={formatNumber(value)}>{compact(value)}</span>
-      {note && <span className="muted">{note}</span>}
+    <div>
+      <dt>{label}</dt>
+      <dd className={alert && value > 0 ? 'alert' : undefined}>{formatNumber(value)}</dd>
     </div>
   );
 }

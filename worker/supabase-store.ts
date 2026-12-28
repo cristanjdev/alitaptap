@@ -81,7 +81,9 @@ export class SupabaseStore implements Store {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!response.ok) throw new SupabaseError(fn, response.status, await response.text());
-    return (await response.json()) as T;
+    // A function that returns nothing (admin_record, log_event) answers 204 with an empty body.
+    const text = await response.text();
+    return (text ? JSON.parse(text) : null) as T;
   }
 
   getMemorial(slug: string, viewer: string | null = null) {

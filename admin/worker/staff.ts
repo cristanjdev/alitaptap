@@ -55,6 +55,12 @@ export function staffEntry(env: AdminEnv, email: string): { role: StaffRole; sec
   return modSecret ? { role: 'moderator', secret: modSecret } : null;
 }
 
+/** Everyone on the staff lists, for the email that says something waits for review. */
+export function staffEmails(env: AdminEnv): string[] {
+  if (!env.SUPERADMINS?.trim() && !env.MODERATORS?.trim()) return isTestMode(env) ? [DEV_SUPERADMIN, DEV_MODERATOR] : [];
+  return [...new Set([...parse(env.SUPERADMINS).keys(), ...parse(env.MODERATORS).keys()])];
+}
+
 const encode = (text: string): string =>
   btoa(String.fromCharCode(...new TextEncoder().encode(text))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 const decode = (text: string): string | null => {

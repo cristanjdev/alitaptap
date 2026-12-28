@@ -1,5 +1,6 @@
 import { memorialPath } from '../shared/paths.ts';
 import type { DateKind } from '../shared/types.ts';
+import { escapeHtml, type Email } from './email.ts';
 
 /**
  * The reminder email: what day it is, a ready-made invite to paste into Messenger (plan: "a
@@ -14,14 +15,6 @@ export interface ReminderEmailInput {
   kinds: DateKind[];
 }
 
-export interface Email {
-  to: string;
-  subject: string;
-  text: string;
-  html: string;
-  headers: Record<string, string>;
-}
-
 const SENTENCES: Record<DateKind, (name: string) => string> = {
   ninth_night: (name) => `Today is ${name}'s 9th night.`,
   fortieth_day: (name) => `Today is ${name}'s 40th day.`,
@@ -31,9 +24,6 @@ const SENTENCES: Record<DateKind, (name: string) => string> = {
   adoption_day: (name) => `Today is the day ${name} came home.`,
   undas: (name) => `Undas begins today, a day to remember ${name}.`,
 };
-
-const escapeHtml = (text: string): string =>
-  text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /**
  * site: the site's origin. stopPage: the page a person opens to stop (in the text). stopPost:

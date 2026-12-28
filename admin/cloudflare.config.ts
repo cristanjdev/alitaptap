@@ -1,4 +1,4 @@
-import { bindings, defineConfig } from 'cf/config';
+import { bindings, defineConfig, triggers } from 'cf/config';
 
 /**
  * The admin app: its own Worker, admin.<account subdomain>.workers.dev, apart from the public
@@ -7,6 +7,8 @@ import { bindings, defineConfig } from 'cf/config';
  *
  * Secrets (admin/.dev.vars locally, Worker secrets in production): SESSION_SECRET (not the
  * public site's), SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, SUPERADMINS and MODERATORS.
+ * RESEND_API_KEY is optional, so it is not declared below (a declared secret that is missing
+ * stops the deploy): with it and EMAIL_FROM set, staff get an email when something needs review.
  * For a second lock in front of the sign-in page, put the hostname behind Cloudflare Access.
  */
 export default defineConfig(({ mode }) => ({
@@ -18,6 +20,8 @@ export default defineConfig(({ mode }) => ({
       notFoundHandling: 'single-page-application',
       runWorkerFirst: ['/api/*'],
     },
+    // Review emails: every hour, at 10 past; the Worker sends only from 7 am to 9 pm Manila.
+    triggers: [triggers.scheduled({ schedule: '10 * * * *' })],
     env: {
       ASSETS: bindings.assets(),
       // Sign-in attempts: per address and per network, a few a minute.
@@ -29,6 +33,11 @@ export default defineConfig(({ mode }) => ({
       SUPABASE_URL: bindings.text<string>('https://ietywkhkxxhehjikaksa.supabase.co'),
       PHOTOS_BASE_URL: bindings.text<string>(''),
       SITE_URL: bindings.text<string>(mode === 'production' ? 'https://app.alitaptap.workers.dev' : 'http://localhost:5173'),
+
+      ADMIN_URL: bindings.text<string>('https://admin.alitaptap.workers.dev'),
+      // The sender of review emails, on a domain verified with Resend: the same as the public
+      // site's EMAIL_FROM. Empty: no review emails.
+      EMAIL_FROM: bindings.text<string>(''),
 
       SESSION_SECRET: bindings.secret(),
       SUPABASE_ANON_KEY: bindings.secret(),

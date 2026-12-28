@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Link, useSearchParams } from 'react-router';
 import type { Staff } from '../../shared/admin.ts';
 import { placeName } from '../../shared/places.ts';
 import type { Species, Visibility } from '../../shared/types.ts';
@@ -25,28 +27,80 @@ export function useTitle(title: string) {
   }, [title]);
 }
 
+/** Asks again how many items wait for review, after a decision anywhere in the app. */
+export const RefreshWaiting = createContext<() => void>(() => undefined);
+
+/** The part of the top header over the page, where each page puts its own heading and buttons. */
+export const HeaderSlot = createContext<HTMLElement | null>(null);
+
+/** A page's title, one short sentence and its buttons, shown in the header over the sidebar and the page. */
+export function PageHeader({ title, note, back, children }: { title: string; note?: ReactNode; back?: { to: string; label: string }; children?: ReactNode }) {
+  const slot = useContext(HeaderSlot);
+  if (!slot) return null;
+  return createPortal(
+    <>
+      {back && (
+        <Link to={back.to} className="btn topbar-back" aria-label={`Back to ${back.label.toLowerCase()}`} title={`Back to ${back.label.toLowerCase()}`}>
+          <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M15 5l-7 7 7 7" />
+          </svg>
+        </Link>
+      )}
+      <div className="topbar-text">
+        <h1 title={title}>{title}</h1>
+        {note && <p>{note}</p>}
+      </div>
+      {children && <div className="topbar-actions">{children}</div>}
+    </>,
+    slot,
+  );
+}
+
 /** Loads once per `key`; `reload` fetches again and keeps showing the old data meanwhile. */
 export function useLoad<T>(load: () => Promise<T>, key: string) {
   const [state, setState] = useState<{ data: T | null; error: unknown; loading: boolean }>({ data: null, error: null, loading: true });
   const [round, setRound] = useState(0);
   const loader = useRef(load);
   loader.current = load;
+  // Only the newest answer counts, so a refresh that was on its way never undoes a change just made.
+  const latest = useRef(0);
 
   useEffect(() => {
-    let live = true;
+    const mine = ++latest.current;
     setState((s) => ({ ...s, loading: true }));
     loader.current().then(
-      (data) => live && setState({ data, error: null, loading: false }),
-      (error: unknown) => live && setState((s) => ({ data: s.data, error, loading: false })),
+      (data) => mine === latest.current && setState({ data, error: null, loading: false }),
+      (error: unknown) => mine === latest.current && setState((s) => ({ data: s.data, error, loading: false })),
     );
     return () => {
-      live = false;
+      latest.current++;
     };
   }, [key, round]);
 
   const reload = useCallback(() => setRound((n) => n + 1), []);
-  const set = useCallback((data: T) => setState({ data, error: null, loading: false }), []);
+  const set = useCallback((data: T) => {
+    latest.current++;
+    setState({ data, error: null, loading: false });
+  }, []);
   return { ...state, reload, set };
+}
+
+const FRESH_EVERY = 60_000;
+
+/** Keeps a page's numbers up to date while it is open: every minute, and on coming back to the tab. */
+export function useKeepFresh(refresh: () => void, paused = false) {
+  useEffect(() => {
+    if (paused) return;
+    const run = () => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    const timer = setInterval(run, FRESH_EVERY);
+    document.addEventListener('visibilitychange', run);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', run);
+    };
+  }, [refresh, paused]);
 }
 
 const number = new Intl.NumberFormat('en-PH');
@@ -82,6 +136,9 @@ export const VISIBILITY_LABEL: Record<Visibility, string> = {
   unlisted: 'Unlisted (link only)',
   family: 'Family only',
 };
+
+/** The same in one or two words, for tables. */
+export const VISIBILITY_SHORT: Record<Visibility, string> = { ...VISIBILITY_LABEL, unlisted: 'Unlisted' };
 
 export const STATUS_LABEL: Record<string, string> = {
   published: 'Published',
@@ -218,18 +275,22 @@ export function useMore<T>(load: (cursor: string | null) => Promise<{ items: T[]
   const [error, setError] = useState<unknown>(null);
   const loader = useRef(load);
   loader.current = load;
+  // Only the newest request may answer, so a slow reply to an old filter never replaces a newer one.
+  const latest = useRef(0);
 
   const fetchPage = useCallback(async (cursor: string | null, replace: boolean) => {
+    const round = ++latest.current;
     setLoading(true);
     setError(null);
     try {
       const page = await loader.current(cursor);
+      if (round !== latest.current) return;
       setItems((old) => (replace ? page.items : [...old, ...page.items]));
       setNext(page.next);
     } catch (cause) {
-      setError(cause);
+      if (round === latest.current) setError(cause);
     } finally {
-      setLoading(false);
+      if (round === latest.current) setLoading(false);
     }
   }, []);
 
@@ -245,4 +306,137 @@ export function useMore<T>(load: (cursor: string | null) => Promise<{ items: T[]
     more: () => void fetchPage(next, false),
     reload: () => void fetchPage(null, true),
   };
+}
+
+/** A list's filters, kept in the address so a filtered list can be bookmarked and come back to. */
+export function useFilters<K extends string>(names: readonly K[]) {
+  const [params, setParams] = useSearchParams();
+  const values = Object.fromEntries(names.map((name) => [name, params.get(name) ?? ''])) as Record<K, string>;
+  return {
+    values,
+    key: params.toString(),
+    active: names.some((name) => values[name] !== ''),
+    set: (name: K, value: string) => {
+      const next = new URLSearchParams(params);
+      if (value) next.set(name, value);
+      else next.delete(name);
+      setParams(next, { replace: true });
+    },
+    clear: () => setParams({}, { replace: true }),
+  };
+}
+
+/** Search as you type, after a short pause. */
+export function SearchBox({ value, onChange, label, placeholder, maxLength, wait = 350 }: {
+  value: string;
+  onChange: (value: string) => void;
+  label: string;
+  placeholder: string;
+  maxLength: number;
+  wait?: number;
+}) {
+  const [typed, setTyped] = useState(value);
+  const sent = useRef(value);
+  const send = useRef(onChange);
+  send.current = onChange;
+
+  useEffect(() => {
+    if (typed.trim() === sent.current) return;
+    const timer = setTimeout(() => {
+      sent.current = typed.trim();
+      send.current(sent.current);
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [typed, wait]);
+
+  // Changed from outside, such as by "Clear filters".
+  useEffect(() => {
+    if (value === sent.current) return;
+    sent.current = value;
+    setTyped(value);
+  }, [value]);
+
+  return (
+    <div className="search">
+      <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7" />
+        <path d="M20 20l-3.8-3.8" />
+      </svg>
+      <input type="search" aria-label={label} placeholder={placeholder} value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={maxLength} />
+    </div>
+  );
+}
+
+/** Grey shapes in place of a page that is still loading. */
+export function Loading() {
+  return (
+    <div role="status">
+      <span className="sr-only">Loading…</span>
+      <div className="loading-page" aria-hidden="true">
+        <span className="skeleton" />
+        <span className="skeleton" />
+        <span className="skeleton" />
+      </div>
+    </div>
+  );
+}
+
+export interface Column {
+  label: string;
+  num?: boolean;
+}
+
+/** One list page's card: its filters, the table and how many rows are shown. */
+export function ListCard<T>({ list, columns, noun, empty, tools, children }: {
+  list: ReturnType<typeof useMore<T>>;
+  columns: readonly Column[];
+  noun: readonly [one: string, many: string];
+  empty: string;
+  tools: ReactNode;
+  /** Draws one row. */
+  children: (item: T) => ReactNode;
+}) {
+  const first = list.loading && list.items.length === 0;
+  const count = list.items.length;
+  return (
+    <section className="list-card" aria-busy={list.loading}>
+      <div className="toolbar">{tools}</div>
+      {list.error !== null && <ErrorNote error={list.error} onRetry={list.reload} />}
+      {(count > 0 || first) && (
+        <div className="table-wrap">
+          <table className={list.loading && count > 0 ? 'data refreshing' : 'data'}>
+            <thead>
+              <tr>
+                {columns.map((column) => (
+                  <th key={column.label} scope="col" className={column.num ? 'num' : undefined}>{column.label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {first
+                ? Array.from({ length: 8 }, (_, row) => (
+                    <tr key={row} aria-hidden="true">
+                      {columns.map((column) => (
+                        <td key={column.label}><span className="skeleton skeleton-line" /></td>
+                      ))}
+                    </tr>
+                  ))
+                : list.items.map(children)}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {!list.loading && list.error === null && count === 0 && <p className="empty">{empty}</p>}
+      <div className="list-foot">
+        <p className="muted" role="status">
+          {list.loading ? 'Loading…' : count > 0 ? `${list.hasMore ? 'First ' : ''}${formatNumber(count)} ${count === 1 ? noun[0] : noun[1]}` : ''}
+        </p>
+        {list.hasMore && (
+          <button type="button" className="btn" onClick={list.more} disabled={list.loading}>
+            Show more
+          </button>
+        )}
+      </div>
+    </section>
+  );
 }

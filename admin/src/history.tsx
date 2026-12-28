@@ -45,12 +45,12 @@ export function History({ entries, empty }: { entries: AuditEntry[]; empty: stri
         const line = describe(entry);
         return (
           <li key={entry.id}>
-            <span className="muted small">{formatDateTime(entry.at)}</span>
-            <span>
+            <span className="muted">{formatDateTime(entry.at)}</span>
+            <span className="history-what">
               <strong>{line.what}</strong> {line.target && <Link to={line.target.to}>{line.target.label}</Link>}
               {line.detail && <span className="muted"> · {line.detail}</span>}
             </span>
-            <span className="muted small">{entry.actor}</span>
+            <span className="muted history-who">{entry.actor}</span>
           </li>
         );
       })}
