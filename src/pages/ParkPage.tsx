@@ -26,7 +26,7 @@ import { createController, type ParkController } from '../park/controller.ts';
 import { aloneOnTree } from '../park/growing.ts';
 import { Joystick } from '../park/Joystick.tsx';
 import { plainBack } from '../park/lantern-words.ts';
-import { buildLayout, nearestBench, treesOf, type ParkLayout, type Vec2 } from '../park/layout.ts';
+import { buildLayout, nearestBench, type ParkLayout, type Vec2 } from '../park/layout.ts';
 import type { BackWriter, Flare } from '../park/Lanterns.tsx';
 import { HEART, ParkMap } from '../park/Minimap.tsx';
 import { detectQuality, type Quality } from '../park/quality.ts';
@@ -147,7 +147,9 @@ function Park({ place, park }: { place: string; park: string }) {
     () => loadPark(place, groveParam, lanternParam),
     [place, groveParam, lanternParam],
   );
-  useTitle(`${t('park.title', { park })} · Alitaptap`);
+  // "All islands & abroad" is a park of its own, not an island.
+  const title = isSpecialPark(place) ? park.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()) : t('park.title', { park });
+  useTitle(`${title} · Alitaptap`);
 
   const setView = (next: 'list' | '3d' | null) => {
     const updated = new URLSearchParams(params);
@@ -248,6 +250,7 @@ function Park({ place, park }: { place: string; park: string }) {
     return (
       <ParkList
         park={park}
+        title={title}
         lanterns={grove.lanterns}
         reason={listReason}
         groves={groves}
@@ -262,25 +265,18 @@ function Park({ place, park }: { place: string; park: string }) {
       key={grove.grove}
       place={place}
       park={park}
+      title={title}
       lanterns={grove.lanterns}
       quality={quality}
       focus={lanternParam}
       groves={groves}
       grove={grove.grove}
-      trees={parkTrees(summary, grove)}
       visit={Boolean(arrival?.visit)}
       planting={Boolean(made)}
       onPlanted={toMemorial}
       onList={() => setView('list')}
     />
   );
-}
-
-/** Trees in the whole park, if it is known. */
-function parkTrees({ groves, trees }: ParkSummary, { lanterns }: Grove): number | null {
-  const here = treesOf(lanterns);
-  if (groves === 1) return here;
-  return trees === undefined ? null : Math.max(trees, here);
 }
 
 /** Sends an old link on to the park it lands in now, keeping the history clean. */
@@ -335,12 +331,12 @@ function useMyPets(): ReadonlySet<string> {
 function ParkWalk({
   place,
   park,
+  title,
   lanterns,
   quality,
   focus,
   groves,
   grove,
-  trees,
   visit,
   planting,
   onPlanted,
@@ -348,12 +344,12 @@ function ParkWalk({
 }: {
   place: string;
   park: string;
+  title: string;
   lanterns: Lantern[];
   quality: Quality;
   focus: string | null;
   groves: React.ReactNode;
   grove: number;
-  trees: number | null;
   /** Stand at the tree of `focus`, without opening its lantern. */
   visit: boolean;
   /** The memorial of `focus` was just made: its tree grows and its lantern is lit. */
@@ -664,10 +660,9 @@ function ParkWalk({
   const today = manilaDay();
   const todayKinds = details && details.slug === selected ? datesOn(details, today) : [];
   const sign = {
-    title: t('park.title', { park }),
+    title,
     empty: t('park.empty', { park }),
     pets: nearby,
-    trees,
     onWalk: walkTo,
     onList,
   };
@@ -698,7 +693,7 @@ function ParkWalk({
             />
           </Suspense>
 
-          {narrow && !panelOpen && <h1 className="visually-hidden">{t('park.title', { park })}</h1>}
+          {narrow && !panelOpen && <h1 className="visually-hidden">{title}</h1>}
 
           <button
             ref={mapButton}
@@ -936,6 +931,7 @@ function ParkWalk({
 
 function ParkList({
   park,
+  title,
   lanterns,
   reason,
   groves,
@@ -943,6 +939,7 @@ function ParkList({
   walkLabel,
 }: {
   park: string;
+  title: string;
   lanterns: Lantern[];
   reason: string | null;
   groves: React.ReactNode;
@@ -965,7 +962,7 @@ function ParkList({
                   <Icon name="back" size={16} />
                   {t('park.backToIslands')}
                 </Link>
-                <h1>{t('park.title', { park })}</h1>
+                <h1>{title}</h1>
                 <p className="park-list-intro">{reason ?? t('park.intro')}</p>
               </div>
               {onWalk && (

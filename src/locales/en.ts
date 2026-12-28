@@ -275,7 +275,7 @@ export const en = {
   park: {
     from: 'From',
     rainbowBridge: 'Rainbow bridge',
-    title: '{{park}} island park',
+    title: '{{park}} Island Park',
     intro: "Walk anywhere. Every lantern holds a pet's photo.",
     keyWalk: 'W A S D',
     doWalk: 'Walk',
@@ -327,8 +327,6 @@ export const en = {
     closePanel: 'Hide nearby lanterns',
     mapHint: 'Click or tap the map to walk there',
     yourPets: 'Your pets',
-    trees_one: '{{count}} tree',
-    trees_other: '{{count}} trees',
     treeIn: "{{name}}'s tree is in {{park}}",
     treeHere: "{{name}}'s tree is here",
     visitTree: "Visit {{name}}'s Tree",

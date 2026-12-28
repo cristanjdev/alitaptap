@@ -14,8 +14,6 @@ interface ParkSignProps {
   empty: string;
   /** The nearest lanterns, nearest first. */
   pets: Lantern[];
-  /** Trees in the park, when known. */
-  trees: number | null;
   onWalk: (lantern: Lantern) => void;
   onList: () => void;
   /** The groves of this park, if it has more than one. */
@@ -32,11 +30,6 @@ function Empty({ text }: { text: string }) {
   );
 }
 
-function Trees({ count }: { count: number | null }) {
-  const { t } = useT();
-  return count ? <p className="park-sign-trees">{t('park.trees', { count })}</p> : null;
-}
-
 function SeeAll({ onList }: { onList: () => void }) {
   const { t } = useT();
   return (
@@ -48,7 +41,7 @@ function SeeAll({ onList }: { onList: () => void }) {
 }
 
 /** The park's wooden sign, with the nearest pets' photos hanging under it on a rope. */
-export function ParkSign({ id, title, empty, pets, trees, onWalk, onList, children, away, onPoint }: ParkSignProps & {
+export function ParkSign({ id, title, empty, pets, onWalk, onList, children, away, onPoint }: ParkSignProps & {
   /** Out of the way, while a lantern is open. */
   away: boolean;
   onPoint: (pointed: boolean) => void;
@@ -78,7 +71,6 @@ export function ParkSign({ id, title, empty, pets, trees, onWalk, onList, childr
       <div className="park-sign-board">
         <div>
           <h1>{title}</h1>
-          <Trees count={trees} />
         </div>
       </div>
       {shown.length === 0 ? (
@@ -114,7 +106,7 @@ export function ParkSign({ id, title, empty, pets, trees, onWalk, onList, childr
 }
 
 /** The same sign on a phone: a wooden sheet from below, with the photos side by side. */
-export function ParkSheet({ id, title, empty, pets, trees, onWalk, onList, children, hint, open, onClose }: ParkSignProps & {
+export function ParkSheet({ id, title, empty, pets, onWalk, onList, children, hint, open, onClose }: ParkSignProps & {
   hint: string | null;
   open: boolean;
   onClose: () => void;
@@ -127,7 +119,6 @@ export function ParkSheet({ id, title, empty, pets, trees, onWalk, onList, child
           <Icon name="chevron-down" size={24} />
         </button>
         <h1>{title}</h1>
-        <Trees count={trees} />
         {hint && <p className="park-sheet-hint">{hint}</p>}
         {pets.length === 0 ? (
           <Empty text={empty} />

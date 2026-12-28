@@ -115,10 +115,6 @@ export function distanceToSegment(p: Vec2, s: Segment): number {
 
 const angleOf = (theta: number) => ((theta % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
 
-/** How many trees these lanterns make. */
-export const treesOf = (lanterns: readonly { slot: number }[]): number =>
-  new Set(lanterns.map((lantern) => lantern.slot % LANTERN_TREES)).size;
-
 /** One grove of a park, with the trees that `slots` hang on; without it, with every tree. */
 export function buildLayout(place: string, grove = 0, slots?: readonly number[]): ParkLayout {
   const next = seededRandom(hashString(grove === 0 ? `park:${place}` : `park:${place}:${grove}`));

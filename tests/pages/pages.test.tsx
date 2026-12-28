@@ -90,7 +90,7 @@ describe("the park's sign", () => {
   const pet = (name: string, born: number): Lantern =>
     ({ slug: `${name.toLowerCase()}-b3sw5h`, name, species: 'aspin', photo: null, born: null, passed: null, bornYear: born, passedYear: 2026 }) as unknown as Lantern;
   const nothing = () => undefined;
-  const sign = { title: 'Mindanao island park', empty: 'No lanterns here yet.', trees: 3, onWalk: nothing, onList: nothing, children: null };
+  const sign = { title: 'Mindanao Island Park', empty: 'No lanterns here yet.', onWalk: nothing, onList: nothing, children: null };
   const pets = [pet('Tisoy', 2019), pet('Bantay', 2014)];
 
   it('has a way to walk to each of the nearest pets, nearest at the top, and to see them all', () => {
@@ -99,7 +99,7 @@ describe("the park's sign", () => {
     // Pointed at, a photo says the name and "Walk there", and nothing else.
     expect(html).toMatch(/park-sign-plate"><strong>Bantay<\/strong><span class="park-sign-go">Walk there<svg/);
     expect(html).toMatch(/data-place="1"[^>]*>.*?Tisoy's lantern/);
-    expect(html).toContain('3 trees');
+    expect(html).not.toMatch(/\d+ trees?/);
     expect(html).toContain('See all');
     expect(html).not.toContain('No lanterns here yet.');
   });

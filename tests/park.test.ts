@@ -24,7 +24,6 @@ import {
   benchAtPoint,
   benchSeat,
   buildLayout,
-  treesOf,
   isWalkable,
   nearestBench,
   pointInPolygon,
@@ -105,7 +104,6 @@ describe('growing groves', () => {
   it('grows a tree for each of the first 50 pets, and none for the next 100', () => {
     const count = (pets: number) => buildLayout('mindanao', 0, [...Array(pets).keys()]).trees.filter((t) => t.lanterns).length;
     expect([0, 1, 7, 50, 51, 150].map(count)).toEqual([0, 1, 7, 50, 50, 50]);
-    expect(treesOf([{ slot: 0 }, { slot: 50 }, { slot: 3 }])).toBe(2);
     expect(buildLayout('mindanao', 0, []).trees.length).toBeGreaterThanOrEqual(8);
   });
 
