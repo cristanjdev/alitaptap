@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 import { getPlace } from '../../shared/places.ts';
-import type { DeathWording, Lang, Species } from '../../shared/types.ts';
+import type { DateKind, DeathWording, Lang, Species } from '../../shared/types.ts';
 import { longDate } from './format.ts';
 
 export interface SentencePet {
@@ -50,8 +50,68 @@ export function petSentence(pet: SentencePet, t: TFunction, lang: Lang): Sentenc
   else if (born) text = t(pet.born ? 'park.words.bornOn' : 'park.words.bornIn', dates);
   else text = t('park.words.noDates', dates);
 
-  return text
+  return inParts(text);
+}
+
+const inParts = (text: string): SentencePart[] =>
+  text
     .split(new RegExp(`[${OPEN}${SHUT}]`))
     .map((part, i) => ({ text: part, gold: i % 2 === 1 }))
     .filter((part) => part.text !== '');
+
+/** A date of the pet that falls today, as the park itself shows it. */
+export interface TodaySign {
+  /** On the wooden board under the name: "13th Birthday". */
+  board: string;
+  /** Spelled by the little lanterns: "BIRTHDAY". */
+  letters: string;
+  /** A day to be glad about; the others get no row of lanterns. */
+  happy: boolean;
+}
+
+/** In the order they are hung. The first year is also the day they left, so that one is left out beside it. */
+const HUNG: readonly DateKind[] = ['birthday', 'adoption_day', 'ninth_night', 'fortieth_day', 'first_year', 'passing_day', 'undas'];
+
+export function todaySigns(
+  kinds: readonly DateKind[],
+  born: string | null,
+  day: string,
+  t: TFunction,
+  wording: DeathWording = 'passed_away',
+): TodaySign[] {
+  return HUNG.filter((kind) => kinds.includes(kind) && !(kind === 'passing_day' && kinds.includes('first_year'))).map((kind) => {
+    const years = kind === 'birthday' && born ? Number(day.slice(0, 4)) - Number(born.slice(0, 4)) : 0;
+    const label = t(`park.words.signs.${kind === 'passing_day' && wording === 'missing' ? 'passingDayMissing' : kind}`);
+    return {
+      board: years > 0 ? t('park.words.signs.nth', { count: years, ordinal: true, day: label }) : label,
+      letters: label.toUpperCase(),
+      happy: kind === 'birthday' || kind === 'adoption_day',
+    };
+  });
+}
+
+/** These belong to the pet, "Max's birthday"; the others are said in full, after them. */
+const THEIR_OWN: readonly DateKind[] = ['birthday', 'adoption_day', 'ninth_night', 'fortieth_day'];
+
+/**
+ * "Today is Max's birthday and adoption day.": every date of the pet that falls today, in gold.
+ * Nothing when there is none.
+ */
+export function todaySentence(name: string, kinds: readonly DateKind[], t: TFunction, wording: DeathWording = 'passed_away'): SentencePart[] {
+  const own = THEIR_OWN.filter((kind) => kinds.includes(kind)).map((kind) => gold(t(`park.words.today.${kind}`)));
+  if (own.length > 0) own[0] = t('park.words.today.of', { name, day: own[0] });
+  const left = wording === 'missing' ? 'Missing' : '';
+  // The first year is also the day they left: said once.
+  const rest = kinds.includes('first_year')
+    ? [gold(t(`park.words.today.firstYear${left}`, { name }))]
+    : kinds.includes('passing_day')
+      ? [gold(t(`park.words.today.passingDay${left}`, { name }))]
+      : [];
+  if (kinds.includes('undas')) rest.push(gold(t('park.words.today.undas')));
+
+  const all = [...own, ...rest];
+  if (all.length === 0) return [];
+  const last = all.pop()!;
+  const days = all.length > 0 ? t('park.words.today.and', { days: all.join(', '), last }) : last;
+  return inParts(t('park.words.today.is', { days }));
 }

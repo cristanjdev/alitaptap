@@ -9,15 +9,14 @@ import { CharacterBadge, CharacterPicker, preloadPicker } from '../components/Ch
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
+import { LanternRopes } from '../components/LanternRopes.tsx';
 import { PageLoading } from '../components/Loading.tsx';
 import { ParkLanternFullView } from '../components/ParkLanternFullView.tsx';
 import { ParkKeys, ParkSheet, ParkSign } from '../components/ParkSign.tsx';
-import { PetPortrait } from '../components/PetPortrait.tsx';
 import { SelectPicker } from '../components/SelectPicker.tsx';
 import { useT } from '../i18n.ts';
 import { givenThisHour, rememberGiven, sendGift, type GiftKind } from '../lib/giving.ts';
 import { useSignedIn } from '../lib/account.ts';
-import { lifeYears } from '../lib/format.ts';
 import { lanternBack } from '../lib/lantern-back.ts';
 import { useAsync, useCoarsePointer, useNarrow, usePresence, useReducedMotion, useTitle } from '../lib/hooks.ts';
 import { portraitUrl } from '../lib/portrait.ts';
@@ -261,6 +260,7 @@ function Park({ place, park }: { place: string; park: string }) {
   if (showList) {
     return (
       <ParkList
+        place={place}
         park={park}
         title={title}
         lanterns={grove.lanterns}
@@ -946,6 +946,7 @@ function ParkWalk({
 }
 
 function ParkList({
+  place,
   park,
   title,
   lanterns,
@@ -954,6 +955,7 @@ function ParkList({
   onWalk,
   walkLabel,
 }: {
+  place: string;
   park: string;
   title: string;
   lanterns: Lantern[];
@@ -966,33 +968,48 @@ function ParkList({
   const [filter, setFilter] = useState('');
   const term = filter.trim().toLowerCase();
   const shown = term ? lanterns.filter((l) => l.name.toLowerCase().includes(term)) : lanterns;
+  const dates = useAsync(() => api.datesToday(place), [place]);
+  const today = useMemo(() => new Map(dates.data?.map((pet) => [pet.slug, pet.kinds])), [dates.data]);
 
   return (
     <div className="page-light">
       <main id="main" className="park-list-page">
-        <header className="park-list-hero">
-          <div className="park-list-hero-inner">
-            <div className="park-list-head">
-              <div className="park-list-title">
-                <Link to={withLang('/', lang)} className="pill">
-                  <Icon name="back" size={16} />
-                  {t('park.backToIslands')}
-                </Link>
-                <h1>{title}</h1>
-                <p className="park-list-intro">{reason ?? t('park.intro')}</p>
-              </div>
-              {onWalk && (
-                <button type="button" className="btn btn-teal btn-lg" onClick={onWalk}>
-                  <Icon name="walk" />
-                  {walkLabel}
-                </button>
-              )}
-            </div>
-            {groves}
+        <header className="park-list-head">
+          <div className="park-list-title">
+            <Link to={withLang('/', lang)} className="park-list-back" aria-label={t('park.backToIslands')}>
+              <Icon name="back" size={17} />
+              {t('nav.islands')}
+            </Link>
+            <h1>{title}</h1>
+            {reason && <p className="park-list-reason">{reason}</p>}
           </div>
+          <div className="park-list-tools">
+            {lanterns.length > 0 && (
+              <div className="park-filter-field">
+                <Icon name="search" size={17} />
+                <label htmlFor="park-filter" className="visually-hidden">{t('park.filter')}</label>
+                <input
+                  id="park-filter"
+                  type="search"
+                  value={filter}
+                  maxLength={40}
+                  placeholder={t('park.filter')}
+                  onChange={(e) => setFilter(e.target.value)}
+                />
+              </div>
+            )}
+            {onWalk && (
+              <button type="button" className="btn btn-gold" onClick={onWalk}>
+                <Icon name="walk" size={18} />
+                {walkLabel}
+              </button>
+            )}
+          </div>
+          {groves}
         </header>
 
-        <div className="page-wide park-list">
+        <div className="park-list">
+          <p className="visually-hidden" aria-live="polite">{term && t('park.lanterns', { count: shown.length })}</p>
           {lanterns.length === 0 ? (
             <div className="park-list-empty">
               <GoldDot />
@@ -1001,47 +1018,11 @@ function ParkList({
                 {t('header.makeMemorial')}
               </Link>
             </div>
+          ) : shown.length === 0 ? (
+            <p className="park-list-none muted">{t('search.none', { q: filter.trim() })}</p>
           ) : (
-            <>
-              <div className="park-list-bar">
-                <div className="park-filter-field">
-                  <Icon name="search" size={17} />
-                  <label htmlFor="park-filter" className="visually-hidden">{t('park.filter')}</label>
-                  <input
-                    id="park-filter"
-                    type="search"
-                    value={filter}
-                    maxLength={40}
-                    placeholder={t('park.filter')}
-                    onChange={(e) => setFilter(e.target.value)}
-                  />
-                </div>
-                <p className="park-list-count" aria-live="polite">
-                  {t('park.lanterns', { count: shown.length })}
-                </p>
-              </div>
-
-              {shown.length === 0 ? (
-                <p className="park-list-none muted">{t('search.none', { q: filter.trim() })}</p>
-              ) : (
-                <ul className="lantern-list">
-                  {shown.map((lantern) => (
-                    <li key={lantern.slug}>
-                      <Link to={memorialPath(lantern.slug, lang)} className="lantern-card">
-                        <PetPortrait slug={lantern.slug} species={lantern.species} photo={lantern.photo} alt="" size={60} className="rounded" />
-                        <span className="lantern-card-text">
-                          <span className="lantern-card-name">{lantern.name}</span>
-                          <span className="muted">
-                            {[t(`species.${lantern.species}`), lifeYears(lantern, lang)].filter(Boolean).join(' · ')}
-                          </span>
-                        </span>
-                        <Icon name="chevron-right" size={18} className="lantern-card-arrow" />
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
+            // Today's pets hang first, so the ropes wait for the dates; without them the list still comes.
+            dates.status !== 'loading' && <LanternRopes lanterns={shown} today={today} />
           )}
         </div>
       </main>

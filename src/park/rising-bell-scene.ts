@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import type { Favourite } from '../../shared/types.ts';
-import { CLOSEUP_FOV, CLOSEUP_YAW, closeupDistance, closeupOffsetY, closeupPose, doorRoom, glide, LANTERN_SCALE, NEARING, STRING_TOP, type Glide, type Insets } from './lantern-flight.ts';
+import { boardScale, CLOSEUP_FOV, CLOSEUP_YAW, closeupDistance, closeupOffsetY, closeupPose, DAY_BOARD, doorRoom, glide, type LanternRow, rowFrame, LANTERN_SCALE, NEARING, PLATE_END, STRING_TOP, type Glide, type Insets } from './lantern-flight.ts';
 import { LEDGE_RADIUS, LEDGE_Y, PHOTO_RADIUS, PHOTO_Y, PHOTO_Z, SHADE_HEIGHT, SHADE_RADIUS, SHADE_Y, shadeWithWindows, windowBevel, windowRing } from './lantern-shape.ts';
 import { DOOR_OPEN, moveDoor, moveSway, newDoor, newSway, type DoorWish } from './lantern-door.ts';
 import { buildInside, type LanternInside } from './lantern-inside.ts';
 import { LANDS } from './lantern-gifts.ts';
 import { buildMotes, roundIn } from './lantern-motes.ts';
+import { buildRows } from './lantern-rows.ts';
 import { drawBack, plainBack, type LanternBack } from './lantern-words.ts';
 import { LANTERN_HEIGHT, LANTERN_HEIGHT_STEP } from './layout.ts';
 import { CROWN, lanternBough, TREE_HEIGHT, treeCrown, treeSprouts, treeWood } from './tree-shape.ts';
@@ -81,6 +82,10 @@ export interface RisingBellSceneController {
   updatePortrait: (src: string | null, fallback: string, source?: CanvasImageSource | null) => Promise<void>;
   updatePlaque: (nextName: string, nextSub: string) => void;
   updateBack: (back: LanternBack) => void;
+  /** What today is for the pet, one board each. */
+  updateDays: (days: readonly string[]) => void;
+  /** The little lanterns that spell it beside the big one, or none. */
+  setRows: (rows: LanternRow[] | null) => void;
   /** How many lights and sampaguita were left here. */
   setOfferings: (lights: number, sampaguita: number) => void;
   /** Everything behind the door: how many of each, and what the pet's favourite thing is. */
@@ -472,6 +477,57 @@ function drawPortraitSource(cv: HTMLCanvasElement, source: CanvasImageSource): v
  * Shared Three.js capiz lantern scene used by both the interactive
  * MemorialLanternStage and the live / exported 3D Share Card (PNG, GIF, JPEG).
  */
+/** The same wood and brass as the name's; the letters are drawn again alone, for their glow. */
+function drawDayCanvas(cv: HTMLCanvasElement, label: string, glowOnly: boolean): void {
+  const ctx = cv.getContext('2d')!;
+  const { width: w, height: h } = cv;
+  ctx.save();
+  ctx.fillStyle = glowOnly ? '#000' : '#5D3A21';
+  ctx.fillRect(0, 0, w, h);
+  if (!glowOnly) {
+    ctx.strokeStyle = 'rgba(24, 11, 4, 0.34)';
+    ctx.lineWidth = 3;
+    for (let y = 16; y < h; y += 19) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(w * 0.33, y + 5, w * 0.66, y - 5, w, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#DFB65D';
+    ctx.lineWidth = 9;
+    ctx.strokeRect(12, 12, w - 24, h - 24);
+  }
+  let size = 116;
+  const face = () => (ctx.font = `600 ${size}px "Fraunces Variable", Georgia, serif`);
+  face();
+  while (ctx.measureText(label).width > w - 110 && size > 50) {
+    size -= 2;
+    face();
+  }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (glowOnly) {
+    ctx.shadowColor = 'rgba(255, 176, 56, 0.9)';
+    ctx.shadowBlur = 30;
+  }
+  ctx.fillStyle = glowOnly ? '#FFCF73' : '#FFE3A0';
+  ctx.fillText(label, w / 2, h / 2 + size * 0.03, w - 90);
+  ctx.restore();
+}
+
+interface DayBoard {
+  hinge: THREE.Group;
+  label: string;
+  draw: () => void;
+  material: THREE.MeshStandardMaterial;
+}
+
+/** How far behind the big lantern the little ones hang. */
+const ROWS_BACK = 1.1;
+
+/** A board folds away behind the name plate at this angle. */
+const FOLDED = 1.5;
+
 export function createRisingBellScene(options: RisingBellSceneOptions): RisingBellSceneController {
   const {
     canvas,
@@ -696,12 +752,14 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   const sprouts = new THREE.Mesh(treeSprouts(), matLeaves);
   sprouts.rotation.y = 0.9;
   canopy.add(wood, sprouts);
+  const boughs: THREE.Mesh[] = [];
   for (let i = 0; i < 3; i++) {
     const bough = new THREE.Mesh(lanternBough(), matTree);
     bough.position.y = LANTERN_HEIGHT + LANTERN_HEIGHT_STEP * i + STRING_TOP - 1;
     bough.rotation.y = -Math.PI / 2 - (i * 2 * Math.PI) / 3;
     bough.scale.x = 1.3;
     canopy.add(bough);
+    boughs.push(bough);
   }
   const foliage = new THREE.Group();
   foliage.add(makeCrown('near', 0, 3.4, 0, 1.75, 0.9));
@@ -873,6 +931,12 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     return { group, wingL, wingR, tailMat, glow };
   };
 
+  const rows = opens ? buildRows({ wood: [wood, ...boughs], glow: haloTex, anisotropy: maxAniso }) : null;
+  if (rows) {
+    rows.prepare();
+    scene.add(rows.group);
+  }
+
   // =========================================================================
   // THE CAPIZ LANTERN
   // =========================================================================
@@ -988,6 +1052,97 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   tassel.position.y = -0.26;
   plaque.add(board, tassel);
   altar.add(plaque);
+
+  // What today is for the pet, on boards that hang from the name plate, each from the one above
+  const dayBoards: DayBoard[] = [];
+  const boardGeo = new THREE.BoxGeometry(DAY_BOARD.wide, DAY_BOARD.tall, 0.05);
+  const linkGeo = new THREE.TorusGeometry(0.019, 0.0065, 6, 12);
+  const dayTextures: THREE.Texture[] = [];
+  let hung = 0;
+  let fold = FOLDED;
+  let foldSpeed = 0;
+  let boardSize = 1;
+  const dayTexture = (cv: HTMLCanvasElement) => {
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAniso;
+    dayTextures.push(tex);
+    return tex;
+  };
+  const makeDayBoard = (): DayBoard => {
+    const [face, glow] = [0, 1].map(() => {
+      const cv = document.createElement('canvas');
+      cv.width = 1024;
+      cv.height = Math.round((1024 * DAY_BOARD.tall) / DAY_BOARD.wide);
+      return cv;
+    }) as [HTMLCanvasElement, HTMLCanvasElement];
+    const [map, emissiveMap] = [dayTexture(face), dayTexture(glow)];
+    const material = new THREE.MeshStandardMaterial({ map, emissiveMap, emissive: '#FFFFFF', emissiveIntensity: 0, roughness: 0.62, metalness: 0.08 });
+    const hinge = new THREE.Group();
+    for (const sx of [-0.4, 0.4]) {
+      for (let i = 0; i < 3; i++) {
+        const link = new THREE.Mesh(linkGeo, matBrass);
+        link.position.set(sx, -0.016 - i * 0.034, 0);
+        link.rotation.y = i % 2 ? Math.PI / 2 : 0;
+        link.scale.y = 1.35;
+        hinge.add(link);
+      }
+    }
+    const board = new THREE.Mesh(boardGeo, [matNarra, matNarra, matNarra, matNarra, material, material]);
+    board.position.y = -DAY_BOARD.chain - DAY_BOARD.tall / 2;
+    hinge.add(board);
+    const above = dayBoards[dayBoards.length - 1];
+    hinge.position.y = above ? -DAY_BOARD.chain - DAY_BOARD.tall : PLATE_END - plaque.position.y;
+    hinge.visible = false;
+    (above?.hinge ?? plaque).add(hinge);
+    const made: DayBoard = {
+      hinge,
+      label: '',
+      material,
+      draw: () => {
+        drawDayCanvas(face, made.label, false);
+        drawDayCanvas(glow, made.label, true);
+        map.needsUpdate = emissiveMap.needsUpdate = true;
+      },
+    };
+    dayBoards.push(made);
+    return made;
+  };
+  // The first one from the start, so its shaders are ready before it is needed.
+  if (opens) makeDayBoard();
+  const updateDays = (days: readonly string[]) => {
+    if (days.length === hung && days.every((label, i) => dayBoards[i]?.label === label)) return;
+    days.forEach((label, i) => {
+      const day = dayBoards[i] ?? makeDayBoard();
+      if (day.label === label) return;
+      day.label = label;
+      day.draw();
+    });
+    hung = days.length;
+    tassel.visible = hung === 0;
+    // They come down from behind the name.
+    fold = FOLDED;
+    foldSpeed = 0;
+  };
+  const moveDays = (rising: boolean, glow: number, liveliness: number, time: number, dt: number, calm: boolean) => {
+    if (calm) fold = foldSpeed = 0;
+    else {
+      const [to, pull, drag] = rising ? [0, 46, 5.4] : [FOLDED, 190, 27];
+      for (let i = 0; i < 4; i++) {
+        foldSpeed += (pull * (to - fold) - drag * foldSpeed) * (dt / 4);
+        fold += foldSpeed * (dt / 4);
+      }
+      fold = Math.min(FOLDED, fold);
+    }
+    dayBoards.forEach(({ hinge, material }, i) => {
+      hinge.visible = i < hung && fold < FOLDED - 0.02;
+      if (!hinge.visible) return;
+      hinge.rotation.x = i === 0 ? fold : fold * 0.25;
+      hinge.rotation.z = calm ? 0 : Math.sin(time * 1.3 - 0.3 - i * 0.7) * 0.022 * liveliness;
+      if (i === 0) hinge.scale.setScalar(boardSize * (1 - 0.5 * smooth(0.7, FOLDED, fold)));
+      material.emissiveIntensity = 0.12 + 0.72 * glow;
+    });
+  };
 
   const shade = new THREE.Group();
   const dome = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 1.06, 0.38, 40), matDarkWood);
@@ -1367,6 +1522,8 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     plaqueTex.needsUpdate = true;
     drawBack(wordsCanvas, written);
     wordsTex.needsUpdate = true;
+    for (const day of dayBoards) if (day.label) day.draw();
+    rows?.redraw();
   });
 
   const ready = Promise.all([portraitPromise, fontsPromise]).then(() => undefined);
@@ -1565,10 +1722,14 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     swing.rotation.z += sway.lean * liveliness;
     swing.rotation.y += sway.turn * liveliness;
 
+    moveDays(raw > 0 && rising, p, liveliness, time, dt, calm);
+    if (currentSafeInsets) rows?.update(rowFrame(viewW, viewH, currentSafeInsets, ROWS_BACK, lookAtY), raw > 0 && rising, time, dt, calm);
+
     let dist: number;
     if (currentSafeInsets) {
       // The whole lantern, inside the unobstructed band between the UI overlays.
       dist = closeupDistance(viewW, viewH, currentSafeInsets, distanceScale);
+      boardSize = boardScale(viewH / (2 * Math.tan((CLOSEUP_FOV * Math.PI) / 360) * dist));
     } else {
       const aspectPad = Math.max(1, 1.32 / Math.max(0.85, camera.aspect));
       dist = (5.5 - 0.3 * p) * aspectPad * distanceScale;
@@ -1709,6 +1870,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
 
   const free = () => {
     locket?.dispose();
+    rows?.dispose();
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
     scene.traverse((obj) => {
@@ -1738,6 +1900,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
       haloTex,
       portraitTex,
       plaqueTex,
+      ...dayTextures,
     ]) {
       tex.dispose();
     }
@@ -1753,6 +1916,8 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     updatePortrait,
     updatePlaque,
     updateBack,
+    updateDays,
+    setRows: (next) => rows?.set(next),
     setOfferings,
     setGifts: (lights, sampaguita, favourite, thing) => locket?.gifts.set(lights, sampaguita, favourite, thing),
     doorShare: () => Math.min(1, door.angle / DOOR_OPEN),

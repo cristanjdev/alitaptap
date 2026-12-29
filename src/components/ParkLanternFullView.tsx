@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { manilaDay } from '../../shared/dates.ts';
 import { memorialPath } from '../../shared/paths.ts';
 import { placeName } from '../../shared/places.ts';
 import type { DateKind, Lantern, Memorial, OfferingKind } from '../../shared/types.ts';
@@ -7,14 +8,15 @@ import { api } from '../api.ts';
 import { useT } from '../i18n.ts';
 import { lifeYears, longDate } from '../lib/format.ts';
 import { lanternBack } from '../lib/lantern-back.ts';
-import { petSentence } from '../lib/pet-sentence.ts';
+import { petSentence, todaySentence, todaySigns, type SentencePart } from '../lib/pet-sentence.ts';
 import { portraitUrl } from '../lib/portrait.ts';
 import type { CloseupHolder } from '../park/closeup.ts';
-import { ASIDE, type Insets, type LanternFlight } from '../park/lantern-flight.ts';
+import { ASIDE, boardRoom, type Insets, type LanternFlight } from '../park/lantern-flight.ts';
+import type { LanternRow } from '../park/lantern-flight.ts';
 import type { Flare } from '../park/Lanterns.tsx';
 import type { Quality } from '../park/quality.ts';
-import { GoldDot } from './GoldDot.tsx';
 import { Icon, type IconName } from './Icon.tsx';
+import { LanternRows } from './LanternRows.tsx';
 import { PetPortrait } from './PetPortrait.tsx';
 
 const loadStage = () => import('./MemorialLanternStage.tsx');
@@ -170,6 +172,17 @@ export interface ParkLanternFullViewProps {
 /** 1200 lights read 1.2K, so a number never outgrows its coin. */
 const COUNT = new Intl.NumberFormat('en', { notation: 'compact' });
 
+/** A sentence with the family's answers in gold; a short answer stays on one line. */
+function GoldWords({ parts }: { parts: SentencePart[] }) {
+  return parts.map((part, i) =>
+    part.gold ? (
+      <strong key={i} className={part.text.length <= WHOLE_LETTERS ? 'is-whole' : undefined}>{part.text}</strong>
+    ) : (
+      part.text
+    ),
+  );
+}
+
 /** What is on a button of the ledge: the icon, the label, and how many. */
 function DockFace({ icon, label, count = 0, given = 0, iconLast = false }: {
   icon: IconName;
@@ -252,6 +265,9 @@ export function ParkLanternFullView({
   const bottomBarRef = useRef<HTMLDivElement>(null);
   const wordsRef = useRef<HTMLDivElement>(null);
   const wordsAwayRef = useRef(false);
+  /** Where the little lanterns hang beside the big one. */
+  const [rowsPlace, setRowsPlace] = useState<LanternRow[] | null>(null);
+  const boards = todayKinds.length;
   const [safeInsets, setSafeInsets] = useState<Insets>({ top: 120, bottom: 144, aside: 0 });
 
   // Send the park's camera to this lantern, and after stepping to another pet, to that one.
@@ -332,7 +348,8 @@ export function ParkLanternFullView({
       bottomEl?.parentElement?.style.setProperty('--ledge', `${bottomEl.offsetHeight}px`);
       const root = rootRef.current?.getBoundingClientRect();
       const beside = wordsRef.current !== null && getComputedStyle(wordsRef.current).position === 'absolute';
-      const next = { top: topH, bottom: bottomH, aside: root && beside ? Math.round(root.width * ASIDE) : 0 };
+      const more = boardRoom(boards, (root?.height ?? 0) - topH - bottomH);
+      const next = { top: topH, bottom: bottomH + more, aside: root && beside ? Math.round(root.width * ASIDE) : 0 };
       setSafeInsets((prev) =>
         prev.top === next.top && prev.bottom === next.bottom && prev.aside === next.aside ? prev : next,
       );
@@ -348,7 +365,7 @@ export function ParkLanternFullView({
       ro?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [flight, dockHidden, lantern.slug, Boolean(details?.story)]);
+  }, [flight, dockHidden, lantern.slug, Boolean(details?.story), boards]);
 
   // Reset per-lantern visual state when stepping between lanterns in full-screen mode
   const shownSlug = useRef(lantern.slug);
@@ -412,6 +429,8 @@ export function ParkLanternFullView({
   const loaded = details && details.slug === lantern.slug ? details : null;
   const source = loaded ?? lantern;
   const sentence = petSentence(source, t, lang);
+  const todays = todaySentence(lantern.name, todayKinds, t, loaded?.deathWording);
+  const signs = todaySigns(todayKinds, source.born, manilaDay(), t, loaded?.deathWording);
   const yearsText = lifeYears(source, lang);
   const kindLabel = loaded?.breed?.trim() || t(`species.${lantern.species}`);
   const placeLabel = placeName(loaded?.place) ?? park;
@@ -433,6 +452,9 @@ export function ParkLanternFullView({
   const fallbackPortrait = portraitUrl(lantern.species, lantern.slug);
   // Where the lantern can't be drawn, the photo stands in for it.
   const show3d = quality.webgl2 && !stageWebglFailed && !loaded?.photo?.sensitive;
+  // Every date has its board, and the glad ones a row of little lanterns too. Without the 3D there
+  // is no board, so the lanterns spell them all.
+  const rows = signs.filter((sign) => sign.happy || !show3d).map((sign) => sign.letters);
 
   const stageFlareAt = flare?.slug === lantern.slug ? flare.at : 0;
   const stageSampaguitaAt = sampaguitaBurst?.slug === lantern.slug ? sampaguitaBurst.at : 0;
@@ -490,6 +512,8 @@ export function ParkLanternFullView({
   // One note above the buttons, for a moment: how to open the lantern at first, then the answer to
   // what was pressed. While an offering is on its way the note goes, and doesn't change its words.
   const lastNote = useRef('');
+  // Unless the lantern hangs well to the side, the hint would lie over the boards under it.
+  const hintInTheWay = signs.length > 0 && stageInsets.aside < 265;
   const empty = loaded !== null && loaded.counts.lights + loaded.counts.sampaguita + loaded.counts.favourite === 0;
   const hint =
     show3d && !doorOpen
@@ -533,6 +557,8 @@ export function ParkLanternFullView({
               name={lantern.name}
               subtitle={yearsText}
               back={lanternBack(source, placeLabel, t, lang)}
+              days={signs.map((sign) => sign.board)}
+              rows={rowsPlace}
               photoUrl={photoUrl}
               fallbackPortraitUrl={fallbackPortrait}
               quality={quality}
@@ -582,28 +608,17 @@ export function ParkLanternFullView({
         </div>
 
         <div ref={wordsRef} className={wordsAway ? 'full-shrine-header-center is-away' : 'full-shrine-header-center'}>
+          {rows.length > 0 && <LanternRows key={`rows ${lantern.slug}`} words={rows} inScene={show3d} onPlace={setRowsPlace} />}
           <h2
             id="park-selected-name"
             className={lantern.name.length > 12 ? 'full-shrine-name is-long' : 'full-shrine-name'}
           >
             {lantern.name}
           </h2>
-          {todayKinds.length > 0 && (
-            <p className="full-shrine-meta">
-              <span className="full-shrine-today-pill">
-                <GoldDot />
-                <span>{t('dates.petDate', { name: lantern.name, date: t(`dates.${todayKinds[0]!}`) })}</span>
-              </span>
-            </p>
-          )}
+          {/* The boards and the lanterns say it to the eye. */}
+          {todays.length > 0 && <p className="visually-hidden">{todays.map((part) => part.text).join('')}</p>}
           <p className={loaded?.story ? 'full-shrine-words has-story' : 'full-shrine-words'}>
-            {sentence.map((part, i) =>
-              part.gold ? (
-                <strong key={i} className={part.text.length <= WHOLE_LETTERS ? 'is-whole' : undefined}>{part.text}</strong>
-              ) : (
-                part.text
-              ),
-            )}
+            <GoldWords parts={sentence} />
           </p>
           {loaded?.story && (
             <LanternStory
@@ -693,7 +708,7 @@ export function ParkLanternFullView({
             'full-shrine-status',
             (copied || notice) && 'live',
             // The hint would only stand in the way of the messages.
-            noteShown && !busyOffering && (!messagesOpen || copied || notice) && 'shown',
+            noteShown && !busyOffering && ((!messagesOpen && !hintInTheWay) || copied || notice) && 'shown',
           ].filter(Boolean).join(' ')}
           role="status"
           aria-live="polite"

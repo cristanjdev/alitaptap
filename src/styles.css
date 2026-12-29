@@ -2606,46 +2606,8 @@ textarea::placeholder {
   text-wrap: pretty;
 }
 
-.home-plain-words .home-dates-inline {
-  pointer-events: auto;
-}
-
 .home-hero .map-hint {
   display: none;
-}
-
-.home-dates-inline {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.home-dates-inline .eyebrow {
-  margin: 0;
-  color: var(--gold);
-}
-
-.home-dates-inline .date-chips {
-  margin: 0;
-  padding: 0;
-  flex-wrap: wrap;
-  overflow: visible;
-}
-
-.home-dates-inline .date-chip {
-  min-height: 36px;
-  padding: 0 13px;
-  background: rgba(8, 27, 37, 0.68);
-  border: 1px solid rgba(244, 201, 93, 0.24);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  font-size: 13px;
-}
-
-.home-dates-inline .date-chip:hover {
-  background: rgba(15, 41, 55, 0.92);
-  border-color: rgba(244, 201, 93, 0.52);
 }
 
 .islands {
@@ -5498,18 +5460,6 @@ textarea::placeholder {
   overflow-wrap: anywhere;
 }
 
-.full-shrine-meta {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px 10px;
-  font-size: 14px;
-  font-weight: 500;
-  color: #d5e0e2;
-}
-
 /* The kind, the place and the dates in one sentence, the family's answers in gold. */
 .full-shrine-words {
   margin: 0;
@@ -5532,17 +5482,146 @@ textarea::placeholder {
   white-space: nowrap;
 }
 
-.full-shrine-today-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: rgba(244, 201, 93, 0.16);
-  border: 1px solid rgba(244, 201, 93, 0.36);
-  color: #ffe399;
-  font-size: 11.5px;
-  font-weight: 600;
+/* What today is for the pet, spelled by little lanterns on a string (LanternRows.tsx). */
+.lantern-rows {
+  position: relative;
+  container-type: inline-size;
+  width: 100%;
+  --most: 40px;
+}
+
+.lantern-rows.is-many {
+  --most: 34px;
+}
+
+/* The park draws them: here they only keep their place. */
+.lantern-rows.is-in-scene {
+  visibility: hidden;
+}
+
+.lantern-strings {
+  position: absolute;
+  inset: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+}
+
+.lantern-strings path {
+  fill: none;
+  stroke: #caa566;
+  stroke-width: 1.4;
+  opacity: 0.75;
+}
+
+.lantern-row {
+  --letter: min(var(--most), 100cqi / var(--letters));
+  display: flex;
+  justify-content: center;
+  height: calc(var(--letter) * 1.7);
+}
+
+.lantern-letter {
+  position: relative;
+  flex: none;
+  width: var(--letter);
+}
+
+.lantern-space {
+  flex: none;
+  width: calc(var(--letter) * var(--space));
+}
+
+.lantern-letter::before {
+  content: '';
+  position: absolute;
+  left: -70%;
+  top: -52%;
+  width: 240%;
+  aspect-ratio: 1;
+  translate: 0 calc(var(--letter) * 0.35);
+  background: radial-gradient(closest-side, rgba(255, 206, 106, 0.24), rgba(255, 206, 106, 0));
+}
+
+.lantern-letter svg {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: visible;
+  transform-origin: 50% 0;
+  animation: lantern-letter-sway calc(4.6s + mod(var(--i), 3) * 0.7s) ease-in-out calc(var(--i) * -1.3s) infinite alternate;
+}
+
+.lantern-letter .cord {
+  stroke: #caa566;
+  stroke-width: 1.6;
+}
+
+.lantern-letter .cap {
+  fill: #4a2c18;
+}
+
+.lantern-letter .paper {
+  fill: url(#lantern-paper);
+}
+
+.lantern-letter .rib {
+  fill: none;
+  stroke: #b9772c;
+  opacity: 0.45;
+}
+
+.lantern-letter text {
+  text-anchor: middle;
+  font-family: var(--serif);
+  font-size: 35px;
+  font-weight: 650;
+  fill: #4a2410;
+}
+
+@keyframes lantern-letter-sway {
+  from {
+    transform: rotate(-2.2deg);
+  }
+  to {
+    transform: rotate(2.2deg);
+  }
+}
+
+/* They light up one after the other. */
+.park-full-shrine[data-phase='open'] .lantern-letter::before {
+  animation: lantern-letter-glow 700ms ease-out calc(500ms + var(--i) * 110ms) backwards;
+}
+
+.park-full-shrine[data-phase='open'] .lantern-letter .paper {
+  animation: lantern-letter-light 700ms ease-out calc(500ms + var(--i) * 110ms) backwards;
+}
+
+@keyframes lantern-letter-glow {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes lantern-letter-light {
+  from {
+    fill-opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lantern-letter svg,
+  .park-full-shrine[data-phase='open'] .lantern-letter::before,
+  .park-full-shrine[data-phase='open'] .lantern-letter .paper {
+    animation: none;
+  }
+}
+
+/* A sideways phone has no room for them: its lantern has the board. */
+@media (max-height: 540px) {
+  .lantern-rows {
+    display: none;
+  }
 }
 
 .full-shrine-quote {
@@ -5717,6 +5796,18 @@ textarea::placeholder {
     transition: opacity 180ms ease;
   }
 
+  .full-shrine-header-center .lantern-rows {
+    --most: min(4.3vw, 8.6vh);
+  }
+
+  .full-shrine-header-center .lantern-rows.is-many {
+    --most: min(3.5vw, 7vh);
+  }
+
+  .full-shrine-header-center .lantern-row {
+    justify-content: flex-start;
+  }
+
   .full-shrine-header-center .full-shrine-name {
     font-size: min(4.6vw, 10.2vh, 92px);
     line-height: 1;
@@ -5734,11 +5825,6 @@ textarea::placeholder {
   .full-shrine-header-center .full-shrine-name.is-long {
     font-size: min(3.2vw, 7.2vh, 64px);
     line-height: 1.06;
-  }
-
-  .full-shrine-header-center .full-shrine-today-pill {
-    font-size: 13px;
-    padding: 4px 12px;
   }
 
   .full-shrine-header-center .full-shrine-quote {
@@ -6263,7 +6349,7 @@ textarea::placeholder {
     height: 18px;
   }
 
-  .full-shrine-dock-item > span:not(.full-shrine-count) {
+  .full-shrine-dock-item > span:not([class]) {
     order: 1;
     width: 100%;
     text-align: center;
@@ -6609,76 +6695,231 @@ body:has(> .loading-screen:not([hidden])) .site-header {
   flex-direction: column;
 }
 
-.park-list-hero {
-  background: transparent;
-}
-
-.park-list-hero-inner {
+.park-list-head {
   width: 100%;
   max-width: 1360px;
   margin: 0 auto;
-  padding: 36px clamp(16px, 2.8vw, 36px) 16px;
-}
-
-.park-list-head {
+  padding: 30px clamp(16px, 2.8vw, 36px) 0;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 20px;
+  gap: 16px 24px;
 }
 
 .park-list-title {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  gap: 6px;
   min-width: 0;
 }
 
-.park-list-title .pill {
-  margin-bottom: 14px;
+.park-list-back {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.park-list-back:hover {
+  color: var(--kape);
 }
 
 .park-list-head h1 {
   margin: 0;
   font-family: var(--serif);
-  font-size: clamp(32px, 3.6vw, 42px);
-  line-height: 1.12;
+  font-size: clamp(32px, 3.2vw, 48px);
+  line-height: 1.1;
   letter-spacing: -0.02em;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--kape);
   text-wrap: balance;
 }
 
-.park-list-intro {
-  margin: 8px 0 0;
+.park-list-reason {
+  margin: 4px 0 0;
   max-width: 56ch;
   font-size: 16px;
   line-height: 1.5;
   color: var(--muted);
 }
 
-.park-list {
-  padding-top: 16px;
-}
-
-.park-list-bar {
-  margin-bottom: 20px;
+.park-list-tools {
+  flex: 1 1 340px;
+  max-width: 590px;
   display: flex;
   flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.park-list-head > .grove-switch,
+.park-list-head > .park-closed {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.park-list-tools .btn {
+  min-height: 46px;
+  flex: 1 0 auto;
+}
+
+.park-list {
+  flex: 1 0 auto;
+  width: 100%;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 34px clamp(16px, 2.8vw, 36px) 64px;
+}
+
+/* The lanterns of a park as a list, hung on ropes that cross the whole page (LanternRopes.tsx). */
+.lantern-ropes-paint {
+  position: absolute;
+}
+
+.lantern-ropes {
+  position: relative;
+  isolation: isolate;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(var(--each), minmax(0, 1fr));
+  row-gap: clamp(26px, 3vw, 40px);
+}
+
+/* Drawn by the first lantern of each row, so it stands where that row begins. */
+.lantern-rope {
+  position: absolute;
+  left: var(--from);
+  width: var(--across);
+  max-width: none;
+  height: var(--sag);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.lantern-rope path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.hung-lantern {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  padding: 0 4px;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px 16px;
+  border-radius: 16px;
+  color: var(--kape);
+  text-align: center;
+  text-decoration: none;
+}
+
+.hung-glow {
+  position: absolute;
+  z-index: -1;
+  top: calc(var(--lantern) * -0.45);
+  left: 50%;
+  width: calc(var(--lantern) * 2.5);
+  aspect-ratio: 1;
+  margin-left: calc(var(--lantern) * -1.25);
+  background: radial-gradient(closest-side, rgba(255, 200, 96, 0.5), rgba(255, 200, 96, 0.16) 55%, transparent);
+  opacity: 0.42;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+}
+
+.hung-lantern.is-today .hung-glow {
+  opacity: 0.9;
+}
+
+.hung-lantern:hover .hung-glow,
+.hung-lantern:focus-visible .hung-glow {
+  opacity: 1;
+}
+
+.hung-sway,
+.hung-nudge {
+  display: block;
+  position: relative;
+  width: var(--lantern);
+  transform-origin: 50% 0;
+}
+
+.hung-nudge svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+/* In the round window: 70 of the drawing's 110 across, its middle 76 of 130 down. */
+.hung-nudge .portrait {
+  position: absolute;
+  left: 18.18%;
+  top: 31.54%;
+  width: 63.64%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #f3e3bd;
+}
+
+.hung-name {
+  max-width: 100%;
+  margin-top: 8px;
+  font-family: var(--serif);
+  font-size: clamp(15.5px, 1.35vw, 20px);
+  line-height: 1.25;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.hung-years,
+.hung-day {
+  font-size: clamp(12.5px, 0.95vw, 14px);
+  line-height: 1.45;
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+.hung-day {
+  color: #ffd984;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hung-sway {
+    animation: hung-sway 5.5s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes hung-sway {
+  from {
+    transform: rotate(-1.1deg);
+  }
+
+  to {
+    transform: rotate(1.1deg);
+  }
 }
 
 .park-filter-field {
-  flex: 0 1 340px;
-  min-height: 44px;
+  flex: 999 1 140px;
+  min-width: 0;
+  min-height: 46px;
   padding: 0 16px;
   border-radius: 999px;
-  border: 1px solid var(--field-ring);
-  background: var(--paper);
-  box-shadow: var(--shadow-xs);
+  border: 1px solid transparent;
+  background: rgba(255, 253, 249, 0.07);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -6692,7 +6933,6 @@ body:has(> .loading-screen:not([hidden])) .site-header {
 
 .park-filter-field:focus-within {
   border-color: var(--gold);
-  background: var(--paper);
   box-shadow: 0 0 0 3px rgba(244, 201, 93, 0.18);
 }
 
@@ -7092,56 +7332,6 @@ body:has(> .loading-screen:not([hidden])) .site-header {
   gap: 10px;
 }
 
-.home-sheet .dates-today {
-  min-width: 0;
-  max-width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.home-sheet .eyebrow {
-  margin: 0;
-}
-
-.date-chips {
-  margin: 0 -16px;
-  padding: 0 16px 2px;
-  list-style: none;
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-/* Chips keep their width and the row scrolls. */
-.date-chips li {
-  flex: none;
-}
-
-.date-chip {
-  min-height: 44px;
-  padding: 0 16px;
-  border-radius: 999px;
-  background: var(--paper);
-  box-shadow: var(--shadow-xs);
-  color: var(--kape);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  white-space: nowrap;
-  text-decoration: none;
-  transition: background 0.15s ease, box-shadow 0.15s ease;
-}
-
-.date-chip:hover {
-  color: var(--kape);
-  background: var(--pearl-hover);
-  box-shadow: var(--shadow-sm);
-}
-
 .home-sheet-actions {
   display: flex;
   gap: 8px;
@@ -7468,8 +7658,7 @@ body:has(> .loading-screen:not([hidden])) .site-header {
     padding: 24px 16px 48px;
   }
 
-  .page-hero-inner,
-  .park-list-hero-inner {
+  .page-hero-inner {
     padding: 20px 16px 24px;
   }
 
@@ -7492,8 +7681,7 @@ body:has(> .loading-screen:not([hidden])) .site-header {
   .account-body,
   .make-body,
   .edit-body,
-  .family-body,
-  .park-list {
+  .family-body {
     padding-top: 20px;
   }
 
@@ -7549,12 +7737,7 @@ body:has(> .loading-screen:not([hidden])) .site-header {
     font-size: 22px;
   }
 
-  .park-filter-field {
-    flex: 1 1 220px;
-  }
-
-  .page-title,
-  .park-list-head h1 {
+  .page-title {
     font-size: 32px;
   }
 
@@ -7644,17 +7827,6 @@ body:has(> .loading-screen:not([hidden])) .site-header {
 
   .home-sheet::-webkit-scrollbar {
     display: none;
-  }
-
-  .home-sheet .date-chips {
-    margin: 0 -14px;
-    padding: 0 14px 2px;
-  }
-
-  .home-sheet .date-chip {
-    min-height: 36px;
-    padding: 0 12px;
-    font-size: 13px;
   }
 
   .home-sheet-actions .btn-lg {

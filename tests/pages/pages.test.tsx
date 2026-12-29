@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { draw, signedIn } from './render.ts';
-import type { DateKind, DatesTodayItem } from '../../shared/types.ts';
+import type { DateKind, DatesTodayItem, Lantern } from '../../shared/types.ts';
 import { Header } from '../../src/components/Header.tsx';
+import { LanternRopes } from '../../src/components/LanternRopes.tsx';
 import { ParkKeys, ParkSheet, ParkSign } from '../../src/components/ParkSign.tsx';
 import AccountPage from '../../src/pages/AccountPage.tsx';
 import DatesTodayPage from '../../src/pages/DatesTodayPage.tsx';
@@ -84,6 +85,18 @@ describe('pages, as they first appear', () => {
     signedIn(false);
     expect(draw(MakePage, '/fil/make', '/fil/make')).not.toBe('');
   });
+});
+
+it("a park's list hangs every pet on a rope, today's first with the day in place of the years", () => {
+  const pet = (name: string, slot: number): Lantern => ({
+    slug: name.toLowerCase(), name, species: 'aspin', slot, photo: null, born: '2014-03-02', passed: '2025-06-01', bornYear: null, passedYear: null,
+  });
+  const today = new Map<string, DateKind[]>([['choco', ['birthday', 'adoption_day']]]);
+  const html = draw(() => <LanternRopes lanterns={[pet('Bantay', 0), pet('Choco', 1)]} today={today} />);
+  expect(html.match(/hung-name">[^<]+/g)).toEqual(['hung-name">Choco', 'hung-name">Bantay']);
+  expect(html).toMatch(/hung-day">\d+(st|nd|rd|th) Birthday<.*hung-day">Adoption Day</);
+  expect(html.match(/hung-years">[^<]+/g)).toEqual(['hung-years">2014 – 2025']);
+  expect(html).toContain('href="/m/bantay"');
 });
 
 describe("the park's sign", () => {

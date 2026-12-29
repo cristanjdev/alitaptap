@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { memorialPath, parkPath, withLang } from '../../shared/paths.ts';
+import { parkPath, withLang } from '../../shared/paths.ts';
 import { ISLAND_PARKS, PLACES, type ParkLayout, type Place } from '../../shared/places.ts';
 import { api } from '../api.ts';
-import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { LanternBranch } from '../components/LanternBranch.tsx';
@@ -33,7 +32,7 @@ export default function HomePage() {
       <main id="main" className="home">
         {narrow ? (
           // Phone (design: Phone-Home): the title over the dusk sky, the islands, then a
-          // dusk sheet with today's dates (when any) and "Make a memorial". The header has search.
+          // dusk sheet with "Make a memorial". The header has search.
           <div className="home-phone">
             <div className="home-phone-intro">
               <h1 id="home-title">{t('home.title')}</h1>
@@ -41,7 +40,6 @@ export default function HomePage() {
             </div>
             <IslandsMap layout={layout ?? 'province'} />
             <div className="home-sheet">
-              <DatesTodayStrip />
               <div className="home-sheet-actions">
                 <Link to={withLang('/make', lang)} className="btn btn-gold btn-lg grow">{t('header.makeMemorial')}</Link>
                 <Link to={withLang('/#all-parks', lang)} className="icon-button outline" aria-label={t('home.showList')}>
@@ -59,7 +57,6 @@ export default function HomePage() {
               <div className="home-plain-words">
                 <h1 id="home-title">{t('home.title')}</h1>
                 <p className="home-plain-lead">{t('home.intro')}</p>
-                <DatesTodayStrip inline />
               </div>
             </section>
           </div>
@@ -68,30 +65,6 @@ export default function HomePage() {
       </main>
       <Footer />
     </>
-  );
-}
-
-/** Today's 9th nights, 40th days and birthdays — only shown when pets are remembered today. */
-function DatesTodayStrip({ inline = false }: { inline?: boolean }) {
-  const { t, lang } = useT();
-  const dates = useAsync(() => api.datesToday(), []);
-
-  if (dates.status !== 'ready' || dates.data!.length === 0) return null;
-
-  return (
-    <section aria-labelledby="dates-today" className={inline ? 'home-dates-inline' : 'dates-today'}>
-      <h2 id="dates-today" className="eyebrow">{t('home.datesToday')}</h2>
-      <ul className="date-chips">
-        {dates.data!.slice(0, 4).map((item) => (
-          <li key={item.slug}>
-            <Link to={memorialPath(item.slug, lang)} className="date-chip">
-              <GoldDot />
-              {item.name} · {t(`dates.${item.kinds[0]!}`)}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 

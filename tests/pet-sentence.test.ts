@@ -1,8 +1,8 @@
 import i18next from 'i18next';
 import { describe, expect, it, vi } from 'vitest';
-import { petSentence, type SentencePet } from '../src/lib/pet-sentence.ts';
+import { petSentence, todaySentence, todaySigns, type SentencePet } from '../src/lib/pet-sentence.ts';
 import { en } from '../src/locales/en.ts';
-import { SPECIES } from '../shared/types.ts';
+import { DATE_KINDS, SPECIES, type DateKind } from '../shared/types.ts';
 
 // The language comes from the page's address, and there is no page here.
 vi.mock('../src/i18n.ts', () => ({ locale: () => 'en-PH' }));
@@ -44,5 +44,47 @@ describe('the sentence beside an open lantern', () => {
 
   it('has a word for every kind of pet', () => {
     for (const species of SPECIES) expect(read({ species })).not.toContain('park.words');
+  });
+});
+
+describe('what today is for the pet', () => {
+  const today = (kinds: DateKind[], name = 'Max', wording?: 'missing') => todaySentence(name, kinds, i18n.t, wording);
+  const say = (...args: Parameters<typeof today>) => today(...args).map((part) => part.text).join('');
+
+  it('says one date, with the date in gold', () => {
+    expect(say(['birthday'])).toBe("Today is Max's birthday.");
+    expect(today(['birthday']).filter((part) => part.gold).map((part) => part.text)).toEqual(['birthday']);
+    expect(say(['passing_day'])).toBe('Today is the day Max left.');
+    expect(say(['first_year'], 'Max', 'missing')).toBe('Today is one year since Max was last seen.');
+    expect(today([])).toEqual([]);
+  });
+
+  it('says every date when more fall on the same day', () => {
+    expect(say(['adoption_day', 'birthday'])).toBe("Today is Max's birthday and adoption day.");
+    expect(say(['undas', 'fortieth_day', 'birthday'])).toBe("Today is Max's birthday, 40th day and Undas.");
+    expect(say(['passing_day', 'birthday'])).toBe("Today is Max's birthday and the day Max left.");
+  });
+
+  it('says the first year and the day they left once, as they are the same day', () => {
+    expect(say(['passing_day', 'first_year'])).toBe('Today is one year since Max left.');
+  });
+
+  it('has a board for each date, and a row of lanterns only for the glad ones', () => {
+    const signs = (kinds: DateKind[], born: string | null = '2013-12-29', wording?: 'missing') => todaySigns(kinds, born, '2026-12-29', i18n.t, wording);
+    expect(signs(['adoption_day', 'birthday'])).toEqual([
+      { board: '13th Birthday', letters: 'BIRTHDAY', happy: true },
+      { board: 'Adoption Day', letters: 'ADOPTION DAY', happy: true },
+    ]);
+    const nth = (year: number) => signs(['birthday'], `${year}-12-29`)[0]!.board;
+    expect([2025, 2024, 2023, 2022, 2015, 2005].map(nth)).toEqual(['1st Birthday', '2nd Birthday', '3rd Birthday', '4th Birthday', '11th Birthday', '21st Birthday']);
+    expect(signs(['fortieth_day'])).toEqual([{ board: '40th Day', letters: '40TH DAY', happy: false }]);
+    expect(signs(['passing_day', 'first_year']).map((sign) => sign.board)).toEqual(['First Year']);
+    expect(signs(['passing_day'], null, 'missing').map((sign) => sign.board)).toEqual(['Last Seen This Day']);
+    for (const kind of DATE_KINDS) expect(signs([kind])[0]!.board).not.toContain('park.words');
+  });
+
+  it('keeps any name as it is, and has words for every kind of date', () => {
+    expect(say(['birthday', 'undas'], '{{days}} & $t(brand)')).toBe("Today is {{days}} & $t(brand)'s birthday and Undas.");
+    for (const kind of DATE_KINDS) expect(say([kind])).not.toContain('park.words');
   });
 });

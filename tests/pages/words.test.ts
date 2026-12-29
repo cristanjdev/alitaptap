@@ -10,8 +10,8 @@ function keys(value: unknown, prefix = ''): string[] {
 }
 
 const known = new Set(keys(en));
-/** A plural exists as key_one and key_other; a group can be asked for whole. */
-const exists = (key: string) => known.has(key) || known.has(`${key}_other`) || [...known].some((k) => k.startsWith(`${key}.`));
+/** A plural exists as key_one and key_other, a "13th" as key_ordinal_other; a group can be asked for whole. */
+const exists = (key: string) => known.has(key) || known.has(`${key}_other`) || known.has(`${key}_ordinal_other`) || [...known].some((k) => k.startsWith(`${key}.`));
 
 describe('the words on the site', () => {
   it('has every text the pages ask for', () => {

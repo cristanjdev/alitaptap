@@ -32,6 +32,8 @@ export interface CloseupPet {
   favourite: number;
   /** The pet's favourite thing, as the family chose it. */
   thing: Favourite | null;
+  /** What today is for the pet, on boards under the name. */
+  days?: readonly string[];
 }
 
 /** The scene, built now if need be. Throws when the device gives no WebGL. */

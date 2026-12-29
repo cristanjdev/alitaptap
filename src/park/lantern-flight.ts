@@ -58,6 +58,27 @@ export function closeupDistance(viewW: number, viewH: number, insets: Insets, di
   return Math.max(5.6, vertical, horizontal) * distanceScale;
 }
 
+/** The boards that hang under the name plate when today is a date of the pet's. */
+export const DAY_BOARD = { wide: 1.5, tall: 0.3, chain: 0.1 };
+/** Where the name plate ends, and the lowest that `closeupDistance` keeps in view. */
+export const PLATE_END = -1.41;
+const LOWEST = -1.9;
+
+/** On a small screen the boards are larger beside the lantern, so they can still be read. `unit` is in CSS px. */
+export const boardScale = (unit: number): number => Math.max(1, Math.min(1.6, 23 / (DAY_BOARD.tall * unit)));
+
+/** The height (CSS px) those boards need below the lantern, given the room it has now. */
+export function boardRoom(boards: number, room: number): number {
+  if (boards === 0 || room <= 0) return 0;
+  let more = 0;
+  // A smaller lantern has larger boards, which need a little more room again.
+  for (let i = 0; i < 4; i++) {
+    const end = PLATE_END - boards * (DAY_BOARD.tall + DAY_BOARD.chain) * boardScale(room / (3.4 + more)) - 0.06;
+    more = Math.max(0, LOWEST - end);
+  }
+  return Math.round((room * more) / (3.4 + more));
+}
+
 /** How far down (CSS px) the picture's centre moves so the lantern sits midway between the controls. */
 export const closeupOffsetY = (insets: Insets): number => (insets.bottom - insets.top) * 0.5;
 
@@ -135,6 +156,76 @@ export function closeupPose(distance: number, yaw = CLOSEUP_YAW, pitch = CLOSEUP
       Math.cos(yaw) * Math.cos(pitch) * distance,
     ],
     target: [0, lookY, 0],
+  };
+}
+
+/** A row of little lanterns beside the big one, in CSS px (lantern-rows.ts draws them). */
+export interface LanternRow {
+  letters: { letter: string; x: number }[];
+  /** Where the rope is, and how wide the place of one letter is. */
+  top: number;
+  pitch: number;
+}
+
+/** How far the rope hangs through, as a part of a letter's width. */
+const SAG = 0.34;
+
+/** The rope through its lanterns: a hanging curve, which goes on as it leaves the last ones. */
+export function ropeOf({ letters, top, pitch }: LanternRow): { at: (x: number) => number; first: number; last: number } {
+  const first = letters[0]!.x - pitch * 0.8;
+  const last = letters[letters.length - 1]!.x + pitch * 0.8;
+  const middle = (first + last) / 2;
+  const half = (last - first) / 2;
+  const sag = SAG * pitch;
+  const slope = (2 * sag) / half;
+  return {
+    first,
+    last,
+    at: (x) => {
+      const out = Math.abs(x - middle) - half;
+      return out > 0 ? top - out * slope : top + sag * (1 - ((x - middle) / half) ** 2);
+    },
+  };
+}
+
+/** Where the camera at rest sees something drawn in CSS px, on an upright plane behind the lantern. */
+export interface RowFrame {
+  /** The view's top left corner on that plane, its turn, and the size of a pixel there. */
+  position: Vec3;
+  turn: number;
+  scale: number;
+  /** The camera itself, and how many pixels away it is. */
+  eye: Vec3;
+  distance: number;
+  /** In CSS px: the view's width, where the lantern hangs, and one of its units. */
+  width: number;
+  centre: number;
+  unit: number;
+}
+
+export function rowFrame(viewW: number, viewH: number, insets: Insets, back: number, lookY = CLOSEUP_LOOK_Y): RowFrame {
+  const beside = { ...insets, aside: viewW * ASIDE };
+  const distance = closeupDistance(viewW, viewH, beside);
+  const { position: eye, target } = closeupPose(distance, CLOSEUP_YAW, CLOSEUP_PITCH, lookY);
+  const [sin, cos] = [Math.sin(CLOSEUP_YAW), Math.cos(CLOSEUP_YAW)];
+  const along: Vec3 = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+  const length = Math.hypot(...along);
+  // Past the lantern by `back`, measured level: the middle of the view meets the plane there.
+  const level = -(along[0] * sin + along[2] * cos);
+  const k = (level + back) / level;
+  const pixel = (2 * Math.tan(CLOSEUP_FOV * DEG * 0.5)) / viewH;
+  const scale = length * k * pixel;
+  const centreX = viewW / 2 + beside.aside;
+  const centreY = viewH / 2 - closeupOffsetY(insets);
+  return {
+    position: [eye[0] + along[0] * k - cos * centreX * scale, eye[1] + along[1] * k + centreY * scale, eye[2] + along[2] * k + sin * centreX * scale],
+    turn: CLOSEUP_YAW,
+    scale,
+    eye,
+    distance: (length * k) / scale,
+    width: viewW,
+    centre: centreX,
+    unit: 1 / (length * pixel),
   };
 }
 

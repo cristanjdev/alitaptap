@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DOOR_AJAR, DOOR_OPEN, moveDoor, moveSway, newDoor, newSway, type DoorWish } from '../src/park/lantern-door.ts';
-import { ASIDE, closeupDistance, doorRoom, glide, NEARING } from '../src/park/lantern-flight.ts';
+import { boardRoom, boardScale, ASIDE, closeupDistance, closeupPose, ropeOf, rowFrame, doorRoom, glide, NEARING } from '../src/park/lantern-flight.ts';
 
 const FRAME = 1 / 60;
 const run = (door: ReturnType<typeof newDoor>, wish: DoorWish, seconds: number, how = {}) => {
@@ -137,5 +137,51 @@ describe('coming close and going back', () => {
     move(300, 1.5);
     const changes = steps.slice(1).map((s, i) => Math.abs(s - steps[i]!));
     expect(Math.max(...changes)).toBeLessThan(9);
+  });
+});
+
+describe('the boards for today', () => {
+  it('need no more room for one, and a little more for each after it', () => {
+    expect(boardRoom(0, 560)).toBe(0);
+    expect(boardRoom(1, 560)).toBe(0);
+    const [two, three] = [boardRoom(2, 560), boardRoom(3, 560)];
+    expect(two).toBeGreaterThan(30);
+    expect(three).toBeGreaterThan(two);
+    expect(three).toBeLessThan(140);
+  });
+
+  it('are larger where the lantern is small, so they can be read', () => {
+    expect(boardScale(165)).toBe(1);
+    expect(boardScale(50)).toBeGreaterThan(1.4);
+    expect(boardScale(10)).toBe(1.6);
+    expect(boardRoom(1, 180)).toBeGreaterThan(0);
+  });
+});
+
+describe('the little lanterns beside the big one', () => {
+  const row = { letters: [100, 160, 220, 280].map((x) => ({ letter: 'A', x })), top: 200, pitch: 60 };
+
+  it('hang from a rope that is lowest in the middle and goes on up past the last', () => {
+    const { at, first, last } = ropeOf(row);
+    expect(at(190)).toBeGreaterThan(at(100));
+    expect(at(100)).toBeCloseTo(at(280));
+    expect(at(last)).toBeCloseTo(200);
+    expect(at(last + 100)).toBeLessThan(200);
+    // No corner where the lanterns end.
+    expect(at(first) - at(first - 1)).toBeCloseTo(at(first + 1) - at(first), 1);
+  });
+
+  it('are where the page has their place, seen by the camera at rest', () => {
+    const [w, h, insets] = [1536, 763, { top: 60, bottom: 100, aside: 270 }] as const;
+    const at = rowFrame(w, h, insets, 1.1);
+    const { target } = closeupPose(closeupDistance(w, h, { ...insets, aside: w * ASIDE }));
+    // The middle of the picture, on the plane, lies on the line from the camera through its target.
+    const [x, y] = [at.centre * at.scale, -(h / 2 - 20) * at.scale];
+    const spot = [at.position[0] + Math.cos(at.turn) * x, at.position[1] + y, at.position[2] - Math.sin(at.turn) * x];
+    const way = (to: readonly number[]) => {
+      const d = to.map((n, i) => n - at.eye[i]!);
+      return d.map((n) => n / Math.hypot(...d));
+    };
+    way(spot).forEach((n, i) => expect(n).toBeCloseTo(way(target)[i]!, 6));
   });
 });

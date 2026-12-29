@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { Favourite } from '../../shared/types.ts';
 import { dropCloseup, openCloseup, type CloseupHolder, type CloseupPet } from '../park/closeup.ts';
 import { CLOSEUP_PITCH, CLOSEUP_YAW, glide, NEARING, type Glide, type Insets } from '../park/lantern-flight.ts';
+import type { LanternRow } from '../park/lantern-flight.ts';
 import type { LanternBack } from '../park/lantern-words.ts';
 import type { Quality } from '../park/quality.ts';
 import { createRisingBellScene, type Aim, type DoorWish, type RisingBellSceneController } from '../park/rising-bell-scene.ts';
@@ -50,6 +51,10 @@ export interface MemorialLanternStageProps {
   subtitle: string;
   /** What is written on the back of the lantern. */
   back: LanternBack;
+  /** What today is for the pet, on boards under the name. */
+  days?: readonly string[];
+  /** The little lanterns that spell it, and where they hang. */
+  rows?: LanternRow[] | null;
   photoUrl: string | null;
   fallbackPortraitUrl: string;
   quality: Quality;
@@ -105,6 +110,8 @@ export default function MemorialLanternStage({
   name,
   subtitle,
   back: givenBack,
+  days: givenDays,
+  rows = null,
   photoUrl,
   fallbackPortraitUrl,
   quality,
@@ -157,6 +164,7 @@ export default function MemorialLanternStage({
     leave: () => void;
     setPet: (pet: CloseupPet) => void;
     setSafeInsets: (insets: Insets | undefined) => void;
+    setRows: (rows: LanternRow[] | null) => void;
     faceFront: () => void;
   } | null>(null);
 
@@ -180,10 +188,15 @@ export default function MemorialLanternStage({
   openRef.current = open;
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
 
   // Made anew by the page each time it draws; a new one only counts when something in it changed.
   const backText = JSON.stringify(givenBack);
   const back = useMemo(() => JSON.parse(backText) as LanternBack, [backText]);
+
+  const daysText = JSON.stringify(givenDays ?? []);
+  const days = useMemo(() => JSON.parse(daysText) as string[], [daysText]);
 
   const holdRef = useRef(hold);
   holdRef.current = hold;
@@ -194,7 +207,7 @@ export default function MemorialLanternStage({
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
-    const pet: CloseupPet = { key: petKey, photoUrl, fallback: fallbackPortraitUrl, name, subtitle, back, lights: lightsCount, sampaguita: sampaguitaCount, favourite: favouriteCount, thing: favouriteThing };
+    const pet: CloseupPet = { key: petKey, photoUrl, fallback: fallbackPortraitUrl, name, subtitle, back, lights: lightsCount, sampaguita: sampaguitaCount, favourite: favouriteCount, thing: favouriteThing, days };
 
     let canvas: HTMLCanvasElement;
     let controller: RisingBellSceneController;
@@ -206,6 +219,7 @@ export default function MemorialLanternStage({
         ready = controller.updatePortrait(pet.photoUrl, pet.fallback);
         controller.updatePlaque(pet.name, pet.subtitle);
         controller.updateBack(pet.back);
+        controller.updateDays(days);
         controller.setOfferings(pet.lights, pet.sampaguita);
         controller.setGifts(pet.lights, pet.sampaguita, pet.favourite, pet.thing);
         // Straight to these controls' heights, not gliding from the last lantern's.
@@ -289,6 +303,7 @@ export default function MemorialLanternStage({
       if (pet.photoUrl !== shown.photoUrl || pet.fallback !== shown.fallback) void controller.updatePortrait(pet.photoUrl, pet.fallback);
       if (pet.name !== shown.name || pet.subtitle !== shown.subtitle) controller.updatePlaque(pet.name, pet.subtitle);
       if (pet.back !== shown.back) controller.updateBack(pet.back);
+      controller.updateDays(pet.days ?? []);
       if (pet.lights !== shown.lights || pet.sampaguita !== shown.sampaguita) controller.setOfferings(pet.lights, pet.sampaguita);
       controller.setGifts(pet.lights, pet.sampaguita, pet.favourite, pet.thing);
       shown = pet;
@@ -385,7 +400,9 @@ export default function MemorialLanternStage({
         giving = { fell: false, age: 0 };
       },
       setSafeInsets: (insets) => controller.setSafeInsets(insets),
+      setRows: (next) => controller.setRows(next),
     };
+    controller.setRows(rowsRef.current);
 
     // Smooth 360° drag-to-orbit + two-finger pinch-to-zoom
     const pointers = new Map<number, { x: number; y: number }>();
@@ -710,8 +727,9 @@ export default function MemorialLanternStage({
       sampaguita: sampaguitaCount,
       favourite: favouriteCount,
       thing: favouriteThing,
+      days,
     });
-  }, [petKey, photoUrl, fallbackPortraitUrl, name, subtitle, back, lightsCount, sampaguitaCount, favouriteCount, favouriteThing]);
+  }, [petKey, photoUrl, fallbackPortraitUrl, name, subtitle, back, days, lightsCount, sampaguitaCount, favouriteCount, favouriteThing]);
 
   // To the photo first, if the words are in front
   useEffect(() => {
@@ -725,6 +743,10 @@ export default function MemorialLanternStage({
   useEffect(() => {
     controlsRef.current?.setSafeInsets(safeInsets);
   }, [safeInsets]);
+
+  useEffect(() => {
+    controlsRef.current?.setRows(rows);
+  }, [rows]);
 
   // Trigger celebratory bursts when user clicks Light / Sampaguita / Favourite
   useEffect(() => {
