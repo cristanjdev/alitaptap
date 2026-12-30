@@ -5,17 +5,6 @@ import type { DeathWording } from '../../shared/types.ts';
 import { locale } from '../i18n.ts';
 
 /**
- * The memorial's line about how the pet is gone, e.g. "Passed away · 7 December 2026" or
- * "Never came home · last seen 7 December 2026". Without a date it is just the words, so the
- * family's choice always shows.
- */
-export function goneLine(t: TFunction, wording: DeathWording, date: string | null, lang: Lang, year: number | null = null): string {
-  if (date) return t(`memorial.goneLine.${wording}`, { date: longDate(date, lang) });
-  if (year) return t(`memorial.goneLine.${wording}`, { date: String(year) });
-  return t(`memorial.deathWording.${wording}`);
-}
-
-/**
  * A warm narrative passing sentence for the lantern preview card, e.g.
  * "Passed away on December 1, 2026." or "Never came home after December 1, 2026."
  */
@@ -47,6 +36,11 @@ export function shortDate(iso: string, lang: Lang): string {
   return new Intl.DateTimeFormat(locale(lang), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(
     new Date(`${iso}T00:00:00Z`),
   );
+}
+
+/** "June 2027", for the top of a calendar page. */
+export function monthYear(iso: string, lang: Lang): string {
+  return new Intl.DateTimeFormat(locale(lang), { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${iso}T00:00:00Z`));
 }
 
 export function longDate(iso: string, lang: Lang): string {

@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon.tsx';
 import { useT } from '../i18n.ts';
 import { useCoarsePointer } from '../lib/hooks.ts';
 import { frameMap, type MapBox } from '../lib/map-frame.ts';
+import { BOATS } from '../lib/map-motion.ts';
 import { MapLife } from './MapLife.tsx';
 import { ISLAND_SHAPES, MOUNTAIN_RIDGES } from './ph-map-data.ts';
 
@@ -36,6 +37,8 @@ const GROUP_LABELS = [
   { name: 'VISAYAS', x: 646, y: 460, wide: 80 },
   { name: 'MINDANAO', x: 566, y: 732, wide: 96 },
 ];
+/** The park for pets from abroad has no island: its name lies under the boat east of Luzon. */
+const ABROAD = { park: 'elsewhere', x: BOATS[1]!.x, y: BOATS[1]!.y + 25, wide: 66 };
 /** The sky as drawn has the sun at x 440; this moves it into the West Philippine Sea. */
 const SUNSET_WEST = -72;
 
@@ -167,6 +170,9 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
       labelTop + 14 * scale > pillTop - 6
     );
   };
+
+  /** Around the boat and its name, and never too small for a finger. */
+  const [abroadW, abroadH] = [Math.max(88, 44 / scale), Math.max(58, 44 / scale)];
 
   const zoomTo = (next: number) => {
     setGlides(false);
@@ -464,6 +470,25 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
             ))}
           </g>
         </g>
+
+        {layout === 'island' && (
+          <a
+            href={parkPath(ABROAD.park, lang)}
+            className="island-labels map-abroad"
+            aria-label={t('home.walkIn', { park: parkName(ABROAD.park) })}
+            onClick={(event) => open(event, parkPath(ABROAD.park, lang))}
+          >
+            <rect x={ABROAD.x - abroadW / 2} y={ABROAD.y - 15 - abroadH / 2} width={abroadW} height={abroadH} rx="12" fill="transparent" />
+            <text
+              x={ABROAD.x}
+              y={ABROAD.y}
+              textAnchor="middle"
+              className={underPill(ABROAD.x - ABROAD.wide / 2, ABROAD.y, ABROAD.wide) ? 'covered' : undefined}
+            >
+              {t('home.abroad')}
+            </text>
+          </a>
+        )}
       </svg>
       <MapLife view={{ left, top, width: 2 * halfW, height: 2 * halfH, sky: frame.sky, west: SUNSET_WEST }} />
 
@@ -479,9 +504,11 @@ export function IslandsMap({ layout, highlight }: { layout: ParkLayout; highligh
         <button type="button" aria-label={t('home.zoomOut')} disabled={zoom === 0} onClick={() => zoomTo(zoom - 1)}>
           <Icon name="minus" />
         </button>
-        <a href="#all-parks" aria-label={t('home.showList')}>
-          <Icon name="list" />
-        </a>
+        {layout === 'province' && (
+          <a href="#all-parks" aria-label={t('home.showList')}>
+            <Icon name="list" />
+          </a>
+        )}
       </div>
       <p className="map-hint">{coarse ? t('home.mapHintTouch') : t('home.mapHint')}</p>
     </div>

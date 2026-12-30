@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type { Favourite } from '../../shared/types.ts';
 import { dropCloseup, openCloseup, type CloseupHolder, type CloseupPet } from '../park/closeup.ts';
@@ -74,14 +74,6 @@ export interface MemorialLanternStageProps {
   openLabel?: string;
   closeLabel?: string;
   ariaLabel: string;
-  replayLabel: string;
-  turnLabel: string;
-  photoViewLabel?: string;
-  dragHint: string;
-  zoomInLabel?: string;
-  zoomOutLabel?: string;
-  hideControls?: boolean;
-  hideHint?: boolean;
   /** When true, plain mouse-wheel / trackpad scroll zooms directly (ideal for full-screen view). */
   wheelZoom?: boolean;
   /** Whether the light may wake. Given as false at first, it waits; left out, it wakes by itself. */
@@ -99,7 +91,6 @@ export interface MemorialLanternStageProps {
   safeInsets?: Insets;
   onFallback: () => void;
   /** Without it there is no Photo button. */
-  onShowPhoto?: () => void;
   /** The lantern has come so near that it reaches past its usual place, or has gone back. */
   onNear?: (near: boolean) => void;
 }
@@ -128,14 +119,6 @@ export default function MemorialLanternStage({
   openLabel = '',
   closeLabel = '',
   ariaLabel,
-  replayLabel,
-  turnLabel,
-  photoViewLabel,
-  dragHint,
-  zoomInLabel = 'Zoom in',
-  zoomOutLabel = 'Zoom out',
-  hideControls = false,
-  hideHint = false,
   wheelZoom = false,
   awake,
   hold = false,
@@ -146,13 +129,11 @@ export default function MemorialLanternStage({
   zoomCommand = null,
   safeInsets,
   onFallback,
-  onShowPhoto,
   onNear,
 }: MemorialLanternStageProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wordRef = useRef<HTMLButtonElement>(null);
-  const [hasDragged, setHasDragged] = useState(false);
 
   // Imperative bridge so React buttons and offering triggers smoothly drive the Three.js loop
   const controlsRef = useRef<{
@@ -465,13 +446,11 @@ export default function MemorialLanternStage({
         const nextDist = currentPinchDistance();
         if (nextDist && pinchDistance && pinchDistance > 4) {
           targetZoom = clampZoom(targetZoom * (nextDist / pinchDistance));
-          setHasDragged(true);
         }
         pinchDistance = nextDist;
         return;
       }
 
-      if (Math.abs(dx) + Math.abs(dy) > 3) setHasDragged(true);
       dragged += dx * 0.009;
       targetPitch = Math.max(-0.28, Math.min(0.55, targetPitch + dy * 0.005));
     };
@@ -501,7 +480,6 @@ export default function MemorialLanternStage({
       e.preventDefault();
       const clampedDelta = Math.max(-180, Math.min(180, e.deltaY));
       targetZoom = clampZoom(targetZoom * Math.exp(-clampedDelta * 0.0018));
-      setHasDragged(true);
     };
 
     // Double-click smoothly goes back to the photo at the default zoom
@@ -761,9 +739,6 @@ export default function MemorialLanternStage({
     if (favouriteAt > 0) controlsRef.current?.burst('favourite');
   }, [favouriteAt]);
 
-  const replay = () => {
-    controlsRef.current?.replay();
-  };
 
   return (
     <div ref={wrapRef} className="lantern-stage" role="region" aria-label={ariaLabel}>
@@ -773,45 +748,6 @@ export default function MemorialLanternStage({
           {open ? closeLabel : openLabel}
         </button>
       )}
-      {!hideControls && (
-        <>
-          <div className="lantern-stage-controls">
-            <button type="button" className="lantern-hud-btn" onClick={replay} aria-label={replayLabel} title={replayLabel}>
-              <span aria-hidden="true">↻</span>
-              <span>{replayLabel}</span>
-            </button>
-            <button type="button" className="lantern-hud-btn" onClick={() => controlsRef.current?.turnOver()}>
-              {turnLabel}
-            </button>
-            {onShowPhoto && (
-              <button type="button" className="lantern-hud-btn" onClick={onShowPhoto}>
-                {photoViewLabel}
-              </button>
-            )}
-          </div>
-          <div className="lantern-stage-zoom" role="group" aria-label={`${zoomOutLabel} / ${zoomInLabel}`}>
-            <button
-              type="button"
-              className="lantern-hud-btn icon"
-              onClick={() => controlsRef.current?.zoomBy(-1)}
-              aria-label={zoomOutLabel}
-              title={zoomOutLabel}
-            >
-              <span aria-hidden="true">−</span>
-            </button>
-            <button
-              type="button"
-              className="lantern-hud-btn icon"
-              onClick={() => controlsRef.current?.zoomBy(1)}
-              aria-label={zoomInLabel}
-              title={zoomInLabel}
-            >
-              <span aria-hidden="true">+</span>
-            </button>
-          </div>
-        </>
-      )}
-      {!hideHint && !hasDragged && <span className="lantern-stage-hint" aria-hidden="true">{dragHint}</span>}
     </div>
   );
 }

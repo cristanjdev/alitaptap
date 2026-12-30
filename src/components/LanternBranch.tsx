@@ -21,6 +21,8 @@ import { portraitUrl } from '../lib/portrait.ts';
  * shape of the lanterns in the parks, with drawn pets in them. The leaves and lanterns move in
  * the wind and when the pointer brushes them, and the lantern under the pointer glows brighter.
  * Only a picture: it never takes the pointer from the map, and there is nothing to press.
+ * Further down the page the branch is `bare`, for the big lanterns there, and `mirrored` when it
+ * comes in from the right.
  */
 const GREENS = ['#16322c', '#1f4437', '#2b5641'];
 const PETS: readonly { species: Species; seed: string }[] = [
@@ -107,7 +109,7 @@ function Lantern({ left, cord, width, species, seed }: Hanging & { species: Spec
   );
 }
 
-export function LanternBranch() {
+export function LanternBranch({ bare = false, mirrored = false }: { bare?: boolean; mirrored?: boolean }) {
   const scene = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
 
@@ -133,10 +135,10 @@ export function LanternBranch() {
     const onMove = (event: PointerEvent) => {
       const rect = box.getBoundingClientRect();
       if (rect.width === 0) return;
-      const x = ((event.clientX - rect.left) * WIDTH) / rect.width;
+      const x = ((mirrored ? rect.right - event.clientX : event.clientX - rect.left) * WIDTH) / rect.width;
       const y = ((event.clientY - rect.top) * WIDTH) / rect.width;
       const covered = event.target instanceof Element && event.target.closest('.site-header, dialog, [role="dialog"]') !== null;
-      light(covered ? -1 : lanternAt(x, y, lit));
+      light(covered || bare ? -1 : lanternAt(x, y, lit));
       if (last && !covered) motion.brush(x, y, x - last.x, y - last.y);
       last = covered ? null : { x, y };
     };
@@ -158,10 +160,12 @@ export function LanternBranch() {
       branch.setAttribute('d', branchPath(bend));
       motion.leaves.forEach((leaf, i) => leaves[i]!.setAttribute('transform', leafTurn(i, leaf.at, sag(LEAVES[i]![0], bend))));
       motion.lanterns.forEach((lantern, i) => {
+        const swing = swings[i];
+        if (!swing) return;
         const { left, cord, width } = LANTERNS[i]!;
         const height = cord + (width * LANTERN_HEIGHT) / LANTERN_WIDTH;
         const down = (sag(left + width / 2, bend) / height) * 100;
-        swings[i]!.style.transform = `translateY(${down.toFixed(3)}%) rotate(${lantern.at.toFixed(3)}deg)`;
+        swing.style.transform = `translateY(${down.toFixed(3)}%) rotate(${lantern.at.toFixed(3)}deg)`;
       });
     };
     // It rests while it is scrolled out of sight, and always for visitors who prefer less motion.
@@ -175,14 +179,14 @@ export function LanternBranch() {
       document.documentElement.removeEventListener('pointerleave', onAway);
       light(-1);
     };
-  }, [reducedMotion]);
+  }, [reducedMotion, bare, mirrored]);
 
   return (
-    <div className="lantern-branch" aria-hidden="true">
+    <div className={mirrored ? 'lantern-branch is-mirrored' : 'lantern-branch'} aria-hidden="true">
       <div className="lantern-branch-scene" ref={scene}>
-        {LANTERNS.map((lantern, i) => <Lantern key={lantern.left} {...lantern} {...PETS[i]!} />)}
+        {!bare && LANTERNS.map((lantern, i) => <Lantern key={lantern.left} {...lantern} {...PETS[i]!} />)}
         <svg className="lantern-branch-tree" viewBox={`0 0 ${WIDTH} ${HEIGHT}`}>
-          <defs>
+          {!bare && <defs>
             <radialGradient id="lantern-glow">
               <stop offset="0" stopColor="#ffd27a" stopOpacity="0.42" />
               <stop offset="0.58" stopColor="#ffd27a" stopOpacity="0.1" />
@@ -197,7 +201,7 @@ export function LanternBranch() {
             <clipPath id="lantern-window">
               <circle cx="60" cy="69" r="32" />
             </clipPath>
-          </defs>
+          </defs>}
           <Leaves green={0} />
           <path className="lantern-branch-wood" d={branchPath(0)} fill="#46342a" />
           <Leaves green={1} />

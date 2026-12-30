@@ -72,7 +72,7 @@ describe('email reminders', () => {
     const data = (await owner.call('/api/me/export')).body as { reminders: { memorial: string; consentText: string }[] };
     expect(data.reminders).toEqual([expect.objectContaining({
       memorial: slug,
-      consentText: "Email me on Kulot's marked dates, at the address I signed in with. I can stop anytime, from a link in every reminder.",
+      consentText: 'Remind Me by Email',
     })]);
 
     const example = await owner.call(`/api/memorials/${slug}/reminder/example`);

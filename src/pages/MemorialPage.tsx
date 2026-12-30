@@ -1,33 +1,34 @@
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
-import { anniversaryInYear, datesOn, firstYear, fortiethDay, manilaDay, ninthNight } from '../../shared/dates.ts';
+import { addDays, datesOn, lifeSpanYears, manilaDay } from '../../shared/dates.ts';
 import { memorialPath, parkPath, withLang } from '../../shared/paths.ts';
-import { parkName, placeName } from '../../shared/places.ts';
-import { MESSAGE_MAX, NAME_MAX, screenMessage } from '../../shared/screening.ts';
-import type { DateKind, EditedMemorial, MadeMemorial, Memorial, MemorialMessage, OfferingKind } from '../../shared/types.ts';
+import { parkName } from '../../shared/places.ts';
+import { nextReminder } from '../../shared/reminders.ts';
+import type { EditedMemorial, MadeMemorial, Memorial, MemorialMessage } from '../../shared/types.ts';
 import { ApiError, api, errorKey } from '../api.ts';
 import { Dialog } from '../components/Dialog.tsx';
-import { GoldDot } from '../components/GoldDot.tsx';
+import { GoldWords } from '../components/GoldWords.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { PageLoading } from '../components/Loading.tsx';
-import { MadePanel } from '../components/MadePanel.tsx';
+import { MadePanel, prepareShareCard } from '../components/MadePanel.tsx';
+import { MessageTags } from '../components/MessageTags.tsx';
 import { PetPortrait } from '../components/PetPortrait.tsx';
 import { QrDialog } from '../components/QrDialog.tsx';
-import { ReminderSwitch } from '../components/ReminderSwitch.tsx';
+import { FavouriteDish, FireflyJar, Garland, SampaguitaPlate, TablePaint } from '../components/RemembranceTable.tsx';
+import { WallCalendar } from '../components/WallCalendar.tsx';
 import { ReportDialog, type ReportRequest } from '../components/ReportDialog.tsx';
 import { useT } from '../i18n.ts';
 import { givenThisHour, rememberGiven, sendGift, type GiftKind } from '../lib/giving.ts';
 import { isSignedIn } from '../lib/account.ts';
-import { goneLine, lifeYears, longDate, plainNumber, relativeDay } from '../lib/format.ts';
-import { lanternBack } from '../lib/lantern-back.ts';
-import { useNarrow, useReducedMotion, useTitle } from '../lib/hooks.ts';
+import { longDate, plainNumber } from '../lib/format.ts';
+import { useNarrow, useTitle } from '../lib/hooks.ts';
 import { takeInitialMemorial } from '../lib/initial-data.ts';
-import { portraitUrl } from '../lib/portrait.ts';
-import { detectQuality } from '../park/quality.ts';
+import { moreSentence, petSentence, todaySigns } from '../lib/pet-sentence.ts';
+import { LONG_STORY } from '../lib/remembrance.ts';
 
-/** three.js loads only when a visitor opens a memorial on a WebGL2 device. */
-const MemorialLanternStage = lazy(() => import('../components/MemorialLanternStage.tsx'));
+/** A favourite the family named themselves goes on the table's edge when it is this short. */
+const EDGE_LETTERS = 11;
 
 type State =
   | { status: 'loading' }
@@ -124,31 +125,8 @@ function Notice({ title, body }: { title: string; body: string }) {
   );
 }
 
-function dateOf(kind: DateKind, memorial: Memorial, today: string): string | null {
-  const { passed, born, adopted } = memorial;
-  const year = Number(today.slice(0, 4));
-  switch (kind) {
-    case 'ninth_night':
-      return passed && ninthNight(passed);
-    case 'fortieth_day':
-      return passed && fortiethDay(passed);
-    case 'first_year':
-      return passed && firstYear(passed);
-    case 'passing_day':
-      // The next one shown: this year's, but never before the second year.
-      return passed ? anniversaryInYear(passed, Math.max(year, Number(passed.slice(0, 4)) + 2)) : null;
-    case 'birthday':
-      return born ? anniversaryInYear(born, year) : null;
-    case 'adoption_day':
-      return adopted ? anniversaryInYear(adopted, year) : null;
-    case 'undas':
-      return `${year}-11-01`;
-  }
-}
-
 function MemorialView({ memorial }: { memorial: Memorial }) {
   const { t, lang } = useT();
-  const goneText = goneLine(t, memorial.deathWording, memorial.passed, lang, memorial.passedYear);
   const { slug, name } = memorial;
   const [counts, setCounts] = useState(memorial.counts);
   const [messages, setMessages] = useState<MemorialMessage[]>(memorial.messages);
@@ -157,26 +135,25 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
     setMessages(memorial.messages);
   }, [memorial]);
   const [notice, setNotice] = useState('');
-  const [flare, setFlare] = useState(0);
-  const [sampaguitaBurst, setSampaguitaBurst] = useState(0);
-  const [favouriteBurst, setFavouriteBurst] = useState(0);
+  /** When this visitor last gave each, so that it is seen to arrive. */
+  const [given, setGiven] = useState<Record<GiftKind, number>>({ light: 0, sampaguita: 0, favourite: 0 });
   const [busy, setBusy] = useState<string | null>(null);
   const [report, setReport] = useState<ReportRequest | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
-  const [cardOpen, setCardOpen] = useState(false);
   const [showSensitive, setShowSensitive] = useState(false);
-  const quality = useMemo(detectQuality, []);
-  const reducedMotion = useReducedMotion();
-  const [lanternMode, setLanternMode] = useState<'3d' | 'photo'>(() => (quality.webgl2 && !quality.saveData ? '3d' : 'photo'));
-  const [webglFailed, setWebglFailed] = useState(false);
+  const narrow = useNarrow();
   const [hiding, setHiding] = useState<MemorialMessage | null>(null);
   const [hideError, setHideError] = useState('');
   const hideTitle = useId();
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const narrow = useNarrow();
   const location = useLocation();
   const navigate = useNavigate();
-  const made = (location.state as { made?: MadeMemorial } | null)?.made;
+  // Just made: its card opens by itself, once.
+  const [made, setMade] = useState(() => {
+    const now = (location.state as { made?: MadeMemorial } | null)?.made;
+    return now?.slug === slug ? now : null;
+  });
+  const [cardOpen, setCardOpen] = useState(made !== null);
+  const cardTitle = useId();
   // Back from "Change memorial": said once, then dropped from history so a reload doesn't repeat it.
   const [edited] = useState(() => (location.state as { edited?: EditedMemorial } | null)?.edited ?? null);
   // Just joined from an invitation link: said once, the same way.
@@ -194,17 +171,22 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
 
   const today = manilaDay();
   const todayKinds = datesOn(memorial, today);
-  const place = placeName(memorial.place);
   const park = memorial.lantern ? parkName(memorial.lantern.place) : null;
   const kind = memorial.breed ?? t(`species.${memorial.species}`);
   const shareUrl = `${window.location.origin}${memorialPath(slug, lang)}`;
   const favouriteThing = memorial.favouriteLabel ?? (memorial.favourite ? t(`memorial.favouriteThing.${memorial.favourite}`) : t('memorial.favouriteThing.other'));
 
+  const mayShare = memorial.isOwner && !memorial.pending;
   useEffect(() => {
-    if (!flare) return;
-    const timer = setTimeout(() => setFlare(0), 3200);
-    return () => clearTimeout(timer);
-  }, [flare]);
+    if (!mayShare) return;
+    const timer = window.setTimeout(() => void prepareShareCard(), 1200);
+    return () => window.clearTimeout(timer);
+  }, [mayShare]);
+
+  const closeCard = () => {
+    setCardOpen(false);
+    if (location.state) navigate(location.pathname, { replace: true, state: null });
+  };
 
   /** The gift is shown as soon as it is pressed; the server's answer comes while it is on its way. */
   const give = async (kind: GiftKind) => {
@@ -218,7 +200,7 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
     const setCount = (count: number) => setCounts((c) => ({ ...c, [counted]: count }));
     setBusy(kind);
     setCount(before + 1);
-    (kind === 'light' ? setFlare : kind === 'sampaguita' ? setSampaguitaBurst : setFavouriteBurst)(Date.now());
+    setGiven((g) => ({ ...g, [kind]: Date.now() }));
     try {
       const { given, count } = await sendGift(slug, kind);
       rememberGiven(slug, kind);
@@ -231,8 +213,6 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
       setBusy(null);
     }
   };
-  const light = () => void give('light');
-  const offer = (offering: OfferingKind) => give(offering);
 
   const share = async () => {
     if (navigator.share) {
@@ -288,176 +268,85 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
 
   const photo = memorial.photo;
   const blurred = Boolean(photo?.sensitive && !showSensitive);
-  const canShow3d = quality.webgl2 && !webglFailed && !blurred;
-  const show3dLantern = lanternMode === '3d' && canShow3d;
-  const fallbackPortrait = portraitUrl(memorial.species, slug);
-
-  const staticCapizFrame = (
-    <div className={flare ? 'capiz-glow flare' : 'capiz-glow'} key={flare}>
-      <div className="capiz-frame">
-        {photo && photo.large ? (
-          <div className={blurred ? 'photo-wrap blurred' : 'photo-wrap'}>
-            <img src={photo.large} alt={t('memorial.photoAlt', { name })} width={284} height={284} />
-            {blurred && (
-              <div className="sensitive-cover">
-                <p>{t('memorial.sensitive')}</p>
-                <button type="button" className="btn btn-outline" onClick={() => setShowSensitive(true)}>
-                  {t('memorial.showPhoto')}
-                </button>
-              </div>
-            )}
-          </div>
-        ) : (
-          <PetPortrait
-            slug={slug}
-            species={memorial.species}
-            alt={t('memorial.portraitAlt', { name, species: kind })}
-            size={284}
-          />
-        )}
-        {canShow3d && lanternMode === 'photo' && (
-          <button
-            type="button"
-            className="lantern-view-switch"
-            onClick={() => setLanternMode('3d')}
-          >
-            <GoldDot />
-            <span>{t('memorial.lanternStage.lanternView')}</span>
+  const picture = photo?.large ? (
+    <div className={blurred ? 'photo-wrap blurred' : 'photo-wrap'}>
+      <img src={photo.large} alt={t('memorial.photoAlt', { name })} width={400} height={400} />
+      {blurred && (
+        <div className="sensitive-cover">
+          <p>{t('memorial.sensitive')}</p>
+          <button type="button" className="btn btn-outline" onClick={() => setShowSensitive(true)}>
+            {t('memorial.showPhoto')}
           </button>
-        )}
-      </div>
-    </div>
-  );
-
-  // At the top on desktop; on phones under the guestbook, where a visitor ends up.
-  const shareButtons = (
-    <div className="share-row">
-      <button type="button" className="btn btn-teal" onClick={share}>
-        <Icon name="share" size={16} />
-        <span>{t('memorial.shareMessenger')}</span>
-      </button>
-      <button type="button" className="btn btn-outline" onClick={copy}>
-        <Icon name="link" size={16} />
-        <span>{t('memorial.copyLink')}</span>
-      </button>
-      <button type="button" className="btn btn-outline qr-button" aria-label={t('memorial.qr')} onClick={() => setQrOpen(true)}>
-        <Icon name="qr" size={17} />
-        <span className="label">{t('memorial.qr')}</span>
-      </button>
-    </div>
-  );
-
-  const showMadePanel = made?.slug === slug || (cardOpen && !closed);
-  const showOwnerInline = memorial.isOwner && !showMadePanel;
-
-  const passingLabel = t(`memorial.deathWording.${memorial.deathWording || 'passed_away'}`);
-  const passingDate = memorial.passed
-    ? longDate(memorial.passed, lang)
-    : memorial.passedYear
-      ? String(memorial.passedYear)
-      : '';
-  const yearsText = lifeYears(memorial, lang);
-  const hasBorn = Boolean(memorial.born || memorial.bornYear);
-  const hasPassed = Boolean(memorial.passed || memorial.passedYear);
-  const yearsLabel =
-    hasBorn && !hasPassed
-      ? t('make.about.born')
-      : !hasBorn && hasPassed
-        ? t(`make.about.goneShort.${memorial.deathWording === 'missing' ? 'missing' : 'passed'}`)
-        : // Within one year it is told in months.
-          t(memorial.born && memorial.passed && memorial.born.slice(0, 4) === memorial.passed.slice(0, 4) ? 'make.save.datesTitle' : 'make.save.years');
-
-  const rawPedestalFacts: Array<{ label: string; value: string; wide?: boolean }> = [
-    { label: memorial.breed ? t('make.about.breed') : t('make.save.kind'), value: kind },
-    ...(memorial.sex ? [{ label: t('make.save.sex'), value: t(`sex.${memorial.sex}`) }] : []),
-    ...(yearsText ? [{ label: yearsLabel, value: yearsText }] : []),
-  ];
-  const pedestalFacts = rawPedestalFacts.map((fact, idx) =>
-    rawPedestalFacts.length % 2 === 1 && idx === rawPedestalFacts.length - 1
-      ? { ...fact, wide: true }
-      : fact,
-  );
-
-  const bornText = memorial.born
-    ? longDate(memorial.born, lang)
-    : memorial.bornYear
-      ? String(memorial.bornYear)
-      : '';
-  const adoptedText = memorial.adopted ? longDate(memorial.adopted, lang) : '';
-  const favouriteValue =
-    memorial.favouriteLabel?.trim() ||
-    (memorial.favourite && memorial.favourite !== 'other' ? t(`make.story.favourites.${memorial.favourite}`) : '');
-  const journalDetails: Array<{ label: string; value: string }> = [
-    ...(bornText ? [{ label: t('make.about.born'), value: bornText }] : []),
-    ...(adoptedText ? [{ label: t('make.about.adopted'), value: adoptedText }] : []),
-    ...(favouriteValue ? [{ label: t('memorial.favourite'), value: favouriteValue }] : []),
-    ...(place ? [{ label: t('make.save.place'), value: place }] : []),
-  ];
-
-  const hasJournalStoryCard = Boolean(
-    memorial.story || journalDetails.length > 0 || memorial.markedDates.length > 0,
-  );
-
-  const ownerControls = (
-    <div className="memorial-owner-controls">
-      {!closed && (
-        <button type="button" className="memorial-owner-pill" onClick={() => setCardOpen(true)}>
-          <Icon name="photo" size={15} />
-          <span>{t('memorial.shareCard')}</span>
-        </button>
+        </div>
       )}
-      <Link className="memorial-owner-pill" to={withLang(`/family/${slug}`, lang)}>
-        {t('memorial.family')}
-      </Link>
-      <Link className="memorial-owner-pill accent" to={withLang(`/edit/${slug}`, lang)}>
-        <Icon name="edit" size={15} />
-        <span>{t('memorial.edit')}</span>
-      </Link>
     </div>
+  ) : (
+    <PetPortrait slug={slug} species={memorial.species} alt={t('memorial.portraitAlt', { name, species: kind })} size={400} />
   );
+
+
+  const days = todaySigns(todayKinds, memorial.born, today, t, memorial.deathWording);
+  const more = moreSentence(memorial, t, lang);
+  const next = nextReminder(memorial, addDays(today, 1));
+  const nextDays = next ? todaySigns(next.kinds, memorial.born, next.day, t, memorial.deathWording).map((sign) => sign.board) : [];
+  const story = memorial.story?.trim() ?? '';
+  const own = memorial.favouriteLabel?.trim() ?? '';
+  const favouriteLabel =
+    memorial.favourite && memorial.favourite !== 'other'
+      ? t(`make.story.favourites.${memorial.favourite}`)
+      : own && own.length <= EDGE_LETTERS
+        ? own[0]!.toUpperCase() + own.slice(1)
+        : t(own ? 'memorial.favourite' : 'memorial.treat');
+  // The sentence says the days; the plate only the years.
+  const span = lifeSpanYears(memorial);
+  const years = [...new Set([span.from, span.to])].filter(Boolean).join(' – ');
+  const gifts = [
+    {
+      kind: 'light',
+      label: t('memorial.light'),
+      say: t('memorial.lightFor', { name }),
+      count: counts.lights,
+      art: <FireflyJar lights={counts.lights} given={given.light} />,
+    },
+    {
+      kind: 'sampaguita',
+      label: t('memorial.sampaguita'),
+      say: t('memorial.leaveSampaguita', { name }),
+      count: counts.sampaguita,
+      art: <SampaguitaPlate count={counts.sampaguita} given={given.sampaguita} />,
+    },
+    {
+      kind: 'favourite',
+      label: favouriteLabel,
+      say: t('memorial.leaveFavourite', { name, thing: favouriteThing }),
+      count: counts.favourite,
+      art: <FavouriteDish thing={own ? 'other' : memorial.favourite === 'other' ? null : memorial.favourite} count={counts.favourite} given={given.favourite} />,
+    },
+  ] as const;
 
   return (
     <div className="page-light">
-      <main id="main" className="memorial">
+      <main id="main" className="memorial-main">
+        <TablePaint />
+        <div className="memorial">
         <div className="memorial-top">
-          <Link
-            className="pill"
-            to={memorial.lantern ? parkPath(memorial.lantern.place, lang, slug) : withLang('/', lang)}
-            aria-label={narrow && park ? t('memorial.backToPark', { park }) : undefined}
-          >
+          <Link className="park-list-back" to={memorial.lantern ? parkPath(memorial.lantern.place, lang, slug) : withLang('/', lang)}>
             <Icon name="back" size={17} />
-            <span>{park ? (narrow ? park : t('memorial.backToPark', { park })) : t('pages.back')}</span>
+            {park ? (narrow ? park : t('park.title', { park })) : t('pages.back')}
           </Link>
-
-          <div className="memorial-top-right">
-            {!narrow && showOwnerInline && ownerControls}
-            {/* A held memorial opens for its owner alone, so there is nothing to share yet. */}
-            {closed ? null : narrow ? (
-              <button type="button" className="round-button" aria-label={t('memorial.shareThis', { name })} onClick={share}>
-                <Icon name="share" />
-              </button>
-            ) : (
-              shareButtons
-            )}
-          </div>
+          {memorial.isOwner && (
+            <div className="memorial-links">
+              {!closed && (
+                <button type="button" onClick={() => {
+                  setMade(null);
+                  setCardOpen(true);
+                }}>{t('memorial.shareCard')}</button>
+              )}
+              <Link to={withLang(`/family/${slug}`, lang)}>{t('memorial.family')}</Link>
+              <Link to={withLang(`/edit/${slug}`, lang)} aria-label={t('account.editPet', { name })}>{t('account.edit')}</Link>
+            </div>
+          )}
         </div>
-
-        {narrow && showOwnerInline && (
-          <div className="memorial-owner-strip">
-            {ownerControls}
-          </div>
-        )}
-
-        {showMadePanel && (
-          <MadePanel
-            memorial={memorial}
-            made={made?.slug === slug ? made : null}
-            onDone={() => {
-              setCardOpen(false);
-              if (made?.slug === slug) navigate(location.pathname, { replace: true, state: null });
-            }}
-          />
-        )}
 
         {memorial.isFamily && !memorial.isOwner && (
           <div className="owner-bar">
@@ -473,281 +362,140 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
             {edited.photo === 'pending' ? ` ${t('made.photoPending')}` : ''}
           </p>
         )}
-        {memorial.pending && !made && !edited && <p className="owner-note">{t('memorial.pendingNote')}</p>}
+        {memorial.pending && !edited && <p className="owner-note">{t('memorial.pendingNote')}</p>}
         {memorial.hidden && <p className="owner-note">{t('memorial.hiddenNote')}</p>}
 
-        <div className="memorial-layout">
-          <section className="pedestal-card" aria-labelledby="pet-name">
-            <div className={show3dLantern ? 'pedestal-stage is-3d' : 'pedestal-stage is-photo'}>
-              {show3dLantern ? (
-                <Suspense fallback={staticCapizFrame}>
-                  <MemorialLanternStage
-                    name={name}
-                    subtitle={lifeYears(memorial, lang)}
-                    back={lanternBack(memorial, place, t, lang)}
-                    photoUrl={photo?.large ?? null}
-                    fallbackPortraitUrl={fallbackPortrait}
-                    quality={quality}
-                    reducedMotion={reducedMotion}
-                    flareAt={flare}
-                    sampaguitaAt={sampaguitaBurst}
-                    favouriteAt={favouriteBurst}
-                    lightsCount={counts.lights}
-                    sampaguitaCount={counts.sampaguita}
-                    ariaLabel={t('memorial.lanternStage.label', { name })}
-                    replayLabel={t('memorial.lanternStage.replay')}
-                    turnLabel={t('memorial.lanternStage.turn')}
-                    photoViewLabel={t('memorial.lanternStage.photoView')}
-                    dragHint={t('memorial.lanternStage.dragHint')}
-                    zoomInLabel={t('home.zoomIn')}
-                    zoomOutLabel={t('home.zoomOut')}
-                    onFallback={() => setWebglFailed(true)}
-                    onShowPhoto={() => setLanternMode('photo')}
-                  />
-                </Suspense>
-              ) : (
-                staticCapizFrame
-              )}
-            </div>
+        </div>
 
-            <div className="pedestal-body">
-              {photo?.pending && <p className="owner-note small">{t('memorial.photoPendingNote')}</p>}
-              {photo?.reported && !photo.pending && <p className="owner-note small">{t('memorial.photoReportedNote')}</p>}
-              {photo && !photo.pending && !memorial.isFamily && (
-                <button type="button" className="link-button small pedestal-report" onClick={() => setReport({ target: 'photo', targetId: photo.id })}>
-                  <Icon name="report" size={14} />
-                  <span>{t('memorial.reportPhoto')}</span>
+        <section className={next ? 'table has-calendar' : 'table'} aria-labelledby="pet-name">
+          <div className="table-name">
+            <h1 id="pet-name">{name}</h1>
+            {days.map((day) => <p key={day.board} className="memorial-day">{day.board}</p>)}
+          </div>
+
+          <div className="table-wood" aria-hidden="true" />
+          <div className="table-frame">
+            <div className="table-picture">{picture}</div>
+            {counts.sampaguita > 0 && <Garland />}
+          </div>
+          {years && <p className="table-plate">{years}</p>}
+
+          {!closed && (
+            <div className="table-gifts" role="group" aria-label={t('memorial.giveHint')}>
+              {gifts.map((gift) => (
+                <button
+                  key={gift.kind}
+                  type="button"
+                  className={`table-gift is-${gift.kind}`}
+                  onClick={() => void give(gift.kind)}
+                  disabled={busy === gift.kind}
+                  aria-label={gift.say}
+                >
+                  {gift.art}
+                  <span className="table-label">
+                    {gift.label}
+                    {gift.count > 0 && <span>{plainNumber(gift.count, lang)}</span>}
+                  </span>
                 </button>
-              )}
-
-              <h1 id="pet-name" className="pedestal-name">{name}</h1>
-
-              {passingDate ? (
-                <div className="pedestal-inscription">
-                  <span className="pedestal-inscription-label">{passingLabel}</span>
-                  <span className="pedestal-inscription-date">{passingDate}</span>
-                </div>
-              ) : (
-                goneText && <p className="pedestal-gone">{goneText}</p>
-              )}
-
-              {pedestalFacts.length > 0 && (
-                <div className="pedestal-facts">
-                  {pedestalFacts.map((fact) => (
-                    <div key={fact.label} className={fact.wide ? 'pedestal-fact wide' : 'pedestal-fact'}>
-                      <span className="pedestal-fact-label">{fact.label}</span>
-                      <span className="pedestal-fact-value">{fact.value}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {!closed && (
-                <div className="pedestal-actions" role="group" aria-label={t('memorial.lightFor', { name })}>
-                  <button
-                    type="button"
-                    className="pedestal-action gold"
-                    onClick={light}
-                    disabled={busy === 'light'}
-                    aria-label={t('memorial.lightFor', { name })}
-                  >
-                    <Icon name="light" size={20} />
-                    <span>{t('memorial.light')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="pedestal-action"
-                    onClick={() => offer('sampaguita')}
-                    disabled={busy === 'sampaguita'}
-                    aria-label={t('memorial.leaveSampaguita', { name })}
-                  >
-                    <Icon name="sampaguita" size={20} />
-                    <span>{t('memorial.sampaguita')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="pedestal-action"
-                    onClick={() => offer('favourite')}
-                    disabled={busy === 'favourite'}
-                    aria-label={t('memorial.leaveFavourite', { name, thing: favouriteThing })}
-                  >
-                    <Icon name="favourite" size={20} />
-                    <span>{t('memorial.favourite')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="pedestal-action"
-                    onClick={() => {
-                      textareaRef.current?.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' });
-                      textareaRef.current?.focus({ preventScroll: true });
-                    }}
-                  >
-                    <Icon name="message" size={20} />
-                    <span>{t('memorial.message')}</span>
-                  </button>
-                </div>
-              )}
-
-              <p className="pedestal-counts">
-                {[
-                  t('counts.lights', { count: counts.lights, formatted: plainNumber(counts.lights, lang) }),
-                  t('counts.sampaguita', { count: counts.sampaguita }),
-                  t('counts.messages', { count: counts.messages }),
-                ].join(' · ')}
+              ))}
+              <p className={notice ? 'table-notice is-said' : 'table-notice'} role="status" aria-live="polite">
+                {notice || t('memorial.giveHint')}
               </p>
-
-              {notice && <p className="action-notice pedestal-notice" role="status" aria-live="polite">{notice}</p>}
-
-              {memorial.lantern && park && (
-                <Link className="btn btn-outline pedestal-park-link" to={parkPath(memorial.lantern.place, lang, slug)} state={{ visit: true }}>
-                  <Icon name="tree" size={18} />
-                  <span>{t('park.visitTree', { name })}</span>
-                </Link>
-              )}
-              {memorial.visibility === 'unlisted' && <p className="muted small-print pedestal-unlisted">{t('memorial.unlisted')}</p>}
             </div>
-          </section>
+          )}
 
-          <div className="memorial-journal">
-            {todayKinds.length > 0 && (
-              <div className="today-card">
-                <div className="today-text">
-                  <div className="today-tags">
-                    <span className="today-label">{t('memorial.today').toUpperCase()}</span>
-                    <span className="phase-tag">{t('memorial.phase2')}</span>
-                  </div>
-                  <h2>{t('dates.petDate', { name, date: t(`dates.${todayKinds[0]}`) })}</h2>
-                  <p>{t('memorial.todayBody', { name })}</p>
-                </div>
-                {!closed && (
-                  <button type="button" className="btn btn-gold btn-lg" onClick={light} disabled={busy === 'light'}>
-                    {t('memorial.joinAndLight')}
-                  </button>
+          <p className="memorial-sentence">
+            <GoldWords parts={petSentence(memorial, t, lang)} />
+            {more.length > 0 && ' '}
+            <GoldWords parts={more} />
+          </p>
+          {story && <blockquote className={story.length > LONG_STORY ? 'memorial-story is-long' : 'memorial-story'}>{story}</blockquote>}
+
+          <WallCalendar
+            slug={slug}
+            name={name}
+            family={memorial.isFamily}
+            next={next && { day: next.day, names: nextDays, sentence: t('memorial.next', { days: nextDays.join(', '), date: longDate(next.day, lang) }) }}
+          />
+
+          <div className="table-more">
+            {/* A held memorial opens for its owner alone, so there is nothing to share yet. */}
+            {!closed && (
+              <div className="memorial-links">
+                <button type="button" onClick={share} aria-label={t('memorial.shareThis', { name })}>
+                  <Icon name="share" size={16} />
+                  {t('memorial.share')}
+                </button>
+                <button type="button" onClick={copy}>
+                  <Icon name="link" size={16} />
+                  {t('memorial.copyLink')}
+                </button>
+                <button type="button" onClick={() => setQrOpen(true)}>
+                  <Icon name="qr" size={16} />
+                  {t('memorial.qr')}
+                </button>
+                {memorial.lantern && park && (
+                  <Link to={parkPath(memorial.lantern.place, lang, slug)} state={{ visit: true }}>
+                    <Icon name="tree" size={16} />
+                    {t('park.visitTree', { name })}
+                  </Link>
                 )}
               </div>
             )}
-
-            {hasJournalStoryCard && (
-              <section className="journal-story-card" aria-labelledby={memorial.story ? 'story-heading' : 'dates-heading'}>
-                {memorial.story && (
-                  <div className="journal-story-block">
-                    <h2 id="story-heading" className="journal-title">{t('memorial.story', { name })}</h2>
-                    <p className="journal-story">{memorial.story}</p>
-                  </div>
-                )}
-
-                {journalDetails.length > 0 && (
-                  <div className="journal-details-grid">
-                    {journalDetails.map((item) => (
-                      <div key={item.label} className="journal-detail-tile">
-                        <span className="journal-detail-label">{item.label}</span>
-                        <span className="journal-detail-value">{item.value}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {memorial.markedDates.length > 0 && (
-                  <div className="journal-remembering">
-                    <h2 id="dates-heading" className="journal-eyebrow">{t('memorial.rememberingOn')}</h2>
-                    <ul className="journal-chips">
-                      {memorial.markedDates.map((kind) => {
-                        const isToday = todayKinds.includes(kind);
-                        const date = dateOf(kind, memorial, today);
-                        return (
-                          <li key={kind} className={isToday ? 'journal-chip gold' : 'journal-chip'} title={date ? longDate(date, lang) : undefined}>
-                            {t(`dates.${kind}`)}
-                            {isToday ? ` · ${t('dates.today')}` : ''}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    {memorial.isFamily && <ReminderSwitch memorial={memorial} />}
-                  </div>
-                )}
-              </section>
-            )}
-
-            {!closed && (
-              <section className="journal-guestbook-card" aria-labelledby="messages-heading">
-                <div className="journal-guestbook-head">
-                  <div>
-                    <h2 id="messages-heading" className="journal-title">{t('memorial.messages')}</h2>
-                    <p className="journal-guestbook-note">{t('memorial.messagesNote')}</p>
-                  </div>
-                  <span className="journal-count-pill">{t('counts.messages', { count: counts.messages })}</span>
-                </div>
-
-                <MessageForm
-                  slug={slug}
-                  textareaRef={textareaRef}
-                  onPosted={(message) => {
-                    if (message) {
-                      setMessages((list) => [message, ...list]);
-                      setCounts((c) => ({ ...c, messages: c.messages + 1 }));
-                    }
-                  }}
-                />
-
-                {messages.length === 0 ? (
-                  <p className="journal-empty">{t('memorial.noMessages')}</p>
-                ) : (
-                  <ul className="journal-messages">
-                    {messages.map((message) => {
-                      const who = message.name ?? t('memorial.anonymous');
-                      const initial = [...who.trim()][0]?.toUpperCase() || 'A';
-                      return (
-                        <li key={message.id} className="journal-message">
-                          <div className="message-head">
-                            <span className="journal-avatar" aria-hidden="true">{initial}</span>
-                            <span className="message-name">{who}</span>
-                            <span className="message-time">
-                              <time dateTime={message.createdAt}>
-                                {relativeDay(message.createdAt, lang, { today: t('time.today'), yesterday: t('time.yesterday') })}
-                              </time>
-                            </span>
-                            <span className="spacer" />
-                            {/* The family hides a message at once; visitors report it for a moderator. */}
-                            {memorial.isFamily ? (
-                              <button
-                                type="button"
-                                className="icon-text-button"
-                                aria-label={t('memorial.hideMessage', { name: who })}
-                                onClick={() => {
-                                  setHideError('');
-                                  setHiding(message);
-                                }}
-                              >
-                                <Icon name="hide" size={16} />
-                                <span className="label">{t('memorial.hide')}</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="icon-text-button"
-                                aria-label={t('memorial.reportMessage', { name: who })}
-                                onClick={() => setReport({ target: 'message', targetId: message.id })}
-                              >
-                                <Icon name="report" size={16} />
-                                <span className="label">{t('memorial.report')}</span>
-                              </button>
-                            )}
-                          </div>
-                          <p>{message.text}</p>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
-            )}
-
-            {narrow && !closed && <div className="share-bottom">{shareButtons}</div>}
+            {memorial.visibility === 'unlisted' && <p className="memorial-small">{t('memorial.unlisted')}</p>}
+            {photo?.pending && <p className="memorial-small">{t('memorial.photoPendingNote')}</p>}
+            {photo?.reported && !photo.pending && <p className="memorial-small">{t('memorial.photoReportedNote')}</p>}
           </div>
-        </div>
+        </section>
+
+        {!closed && (
+          <section className="memorial-messages" aria-labelledby="messages-heading">
+            <h2 id="messages-heading" className="visually-hidden">{t('memorial.messages')}</h2>
+            <MessageTags
+              slug={slug}
+              messages={messages}
+              onPosted={(message) => {
+                setMessages((list) => [message, ...list]);
+                setCounts((c) => ({ ...c, messages: c.messages + 1 }));
+              }}
+              action={(message, who) =>
+                // The family hides a message at once; visitors report it for a moderator.
+                memorial.isFamily ? (
+                  <button
+                    type="button"
+                    aria-label={t('memorial.hideMessage', { name: who })}
+                    onClick={() => {
+                      setHideError('');
+                      setHiding(message);
+                    }}
+                  >
+                    {t('memorial.hide')}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label={t('memorial.reportMessage', { name: who })}
+                    onClick={() => setReport({ target: 'message', targetId: message.id })}
+                  >
+                    {t('memorial.report')}
+                  </button>
+                )
+              }
+            />
+          </section>
+        )}
+
+        {photo && !photo.pending && !memorial.isFamily && (
+          <button type="button" className="memorial-report" onClick={() => setReport({ target: 'photo', targetId: photo.id })}>
+            {t('memorial.reportPhoto')}
+          </button>
+        )}
       </main>
       {/* The family changes or deletes their own memorial; reporting is for visitors. */}
       <Footer onReport={memorial.isFamily ? undefined : () => setReport({ target: 'pet', targetId: null })} />
+      <Dialog bare={made?.status !== 'pending'} open={cardOpen} onClose={closeCard} labelledBy={cardTitle}>
+        <MadePanel memorial={memorial} made={made} headingId={cardTitle} onDone={closeCard} />
+      </Dialog>
       <ReportDialog slug={slug} request={report} onClose={() => setReport(null)} />
       <QrDialog open={qrOpen} onClose={() => setQrOpen(false)} url={shareUrl} name={name} slug={slug} />
       <Dialog open={leaving} onClose={() => setLeaving(false)} labelledBy={leaveTitle}>
@@ -784,88 +532,5 @@ function MemorialView({ memorial }: { memorial: Memorial }) {
         )}
       </Dialog>
     </div>
-  );
-}
-
-function MessageForm({
-  slug,
-  textareaRef,
-  onPosted,
-}: {
-  slug: string;
-  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
-  onPosted: (message: MemorialMessage | null) => void;
-}) {
-  const { t } = useT();
-  const narrow = useNarrow();
-  const id = useId();
-  const [text, setText] = useState('');
-  const [name, setName] = useState('');
-  const [state, setState] = useState<'idle' | 'posting'>('idle');
-  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
-  const left = MESSAGE_MAX - [...text].length;
-
-  const rejected = (reason: string) => t(`memorial.rejected.${reason}`, { max: MESSAGE_MAX });
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const local = screenMessage(text, name);
-    if (!local.ok) {
-      setFeedback({ kind: 'error', text: rejected(local.reason) });
-      return;
-    }
-    setState('posting');
-    setFeedback(null);
-    try {
-      const result = await api.message(slug, text, name);
-      onPosted(result.message);
-      setText('');
-      setFeedback({ kind: 'ok', text: result.status === 'visible' ? t('memorial.posted') : t('memorial.held') });
-    } catch (error) {
-      const message = error instanceof ApiError && error.code === 'rejected' && error.reason ? rejected(error.reason) : t(`errors.${errorKey(error)}`);
-      setFeedback({ kind: 'error', text: message });
-    } finally {
-      setState('idle');
-    }
-  };
-
-  return (
-    <form className="journal-composer" onSubmit={submit} noValidate>
-      <label htmlFor={`${id}-text`} className="field-label">{t('memorial.leaveMessage')}</label>
-      <textarea
-        id={`${id}-text`}
-        ref={textareaRef}
-        rows={3}
-        placeholder={t('memorial.messagePlaceholder')}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        aria-describedby={`${id}-left`}
-      />
-      <div className="message-form-row">
-        <label htmlFor={`${id}-name`} className="visually-hidden">{t('memorial.yourName')}</label>
-        <input
-          id={`${id}-name`}
-          type="text"
-          placeholder={t('memorial.yourName')}
-          value={name}
-          maxLength={NAME_MAX}
-          autoComplete="nickname"
-          onChange={(e) => setName(e.target.value)}
-        />
-        <button type="submit" className="btn btn-teal btn-lg" disabled={state === 'posting'}>
-          {state === 'posting' ? t('memorial.posting') : narrow ? t('memorial.postShort') : t('memorial.post')}
-        </button>
-      </div>
-      <div className="journal-composer-meta">
-        <p id={`${id}-left`} className={left < 0 ? 'chars-left over' : 'chars-left'}>
-          {t('memorial.charsLeft', { count: left })}
-        </p>
-        {feedback && (
-          <p className={feedback.kind === 'error' ? 'form-error' : 'form-ok'} role={feedback.kind === 'error' ? 'alert' : 'status'}>
-            {feedback.text}
-          </p>
-        )}
-      </div>
-    </form>
   );
 }

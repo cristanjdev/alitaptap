@@ -12,6 +12,15 @@ describe('the ropes of a park list', () => {
     }
   });
 
+  it('hold fewer large lanterns, two on a phone', () => {
+    expect(lanternsOnRope(1288, true)).toBe(5);
+    for (const width of [288, 358, 398]) expect(lanternsOnRope(width, true)).toBe(2);
+    for (let width = 288; width <= 1400; width += 7) {
+      const room = width / lanternsOnRope(width, true);
+      expect(lanternWidth(room, true)).toBeLessThan(room - 10);
+    }
+  });
+
   it('hang lowest in the middle of the page', () => {
     expect(ropeDip(0, 1536)).toBe(0);
     expect(ropeDip(1536, 1536)).toBe(0);

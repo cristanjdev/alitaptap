@@ -43,6 +43,8 @@ export interface RisingBellSceneOptions {
   safeInsets?: Insets;
   /** The photo's frame is a door, with what people left behind it. */
   opens?: boolean;
+  /** Only the lantern on its cord, see-through behind: no sky, tree or ground, and the camera keeps still. */
+  bare?: boolean;
 }
 
 export interface RisingBellFrameState {
@@ -74,8 +76,11 @@ export type Aim = 'lantern' | 'door' | 'inside' | null;
 
 export interface RisingBellSceneController {
   ready: Promise<void>;
-  /** Compiles shaders and uploads textures in the background, so the first frame is quick. */
-  warmUp: () => Promise<void>;
+  /**
+   * Compiles shaders and uploads textures in the background, so the first frame is quick.
+   * While the canvas is `unseen` it is also drawn once, a few things at a time.
+   */
+  warmUp: (unseen?: boolean) => Promise<void>;
   resize: (width: number, height: number) => void;
   setSafeInsets: (insets: Insets | undefined) => void;
   renderFrame: (state: RisingBellFrameState) => void;
@@ -550,15 +555,18 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     hangStill = false,
     safeInsets,
     opens = false,
+    bare = false,
   } = options;
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias,
     powerPreference: 'high-performance',
-    alpha: false,
+    alpha: bare,
     preserveDrawingBuffer,
   });
+  // Asking for shader errors makes the first frame wait for the graphics card.
+  renderer.debug.checkShaderErrors = false;
 
   renderer.setPixelRatio(dpr);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -571,8 +579,10 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
 
   const scene = new THREE.Scene();
   const skyTex = makeDuskSkyTex();
-  scene.background = skyTex;
-  scene.fog = new THREE.FogExp2('#133747', 0.04);
+  if (!bare) {
+    scene.background = skyTex;
+    scene.fog = new THREE.FogExp2('#133747', 0.04);
+  }
 
   const camera = new THREE.PerspectiveCamera(CLOSEUP_FOV, 1, 0.1, 60);
   scene.add(new THREE.HemisphereLight('#94D0E0', '#4A6854', 1.12));
@@ -602,7 +612,8 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   scene.add(rootFill);
 
   // Procedural PBR textures
-  const bark = barkTextures();
+  const bark = bare ? null : barkTextures();
+  const barks = bark ? [bark.map, bark.normalMap] : [];
   const woodTex = makeWoodTex('#6E4427', '#351C0E');
   const darkWoodTex = makeWoodTex('#4B2D19', '#221107');
   const capizCylTex = makeCapizShellTex(10, 5);
@@ -743,28 +754,32 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     return crown;
   };
 
-  const canopy = new THREE.Group();
-  canopy.position.set(0, groundY, trunkZ);
-  canopy.scale.setScalar(METRE);
-  const wood = new THREE.Mesh(treeWood('near'), matTree);
-  wood.rotation.y = 0.9;
-  wood.scale.y = 3.3 / TREE_HEIGHT;
-  const sprouts = new THREE.Mesh(treeSprouts(), matLeaves);
-  sprouts.rotation.y = 0.9;
-  canopy.add(wood, sprouts);
-  const boughs: THREE.Mesh[] = [];
-  for (let i = 0; i < 3; i++) {
-    const bough = new THREE.Mesh(lanternBough(), matTree);
-    bough.position.y = LANTERN_HEIGHT + LANTERN_HEIGHT_STEP * i + STRING_TOP - 1;
-    bough.rotation.y = -Math.PI / 2 - (i * 2 * Math.PI) / 3;
-    bough.scale.x = 1.3;
-    canopy.add(bough);
-    boughs.push(bough);
-  }
+  /** The trunk and the boughs. */
+  const timber: THREE.Mesh[] = [];
   const foliage = new THREE.Group();
-  foliage.add(makeCrown('near', 0, 3.4, 0, 1.75, 0.9));
-  canopy.add(foliage);
-  scene.add(canopy);
+  if (!bare) {
+    const canopy = new THREE.Group();
+    canopy.position.set(0, groundY, trunkZ);
+    canopy.scale.setScalar(METRE);
+    const wood = new THREE.Mesh(treeWood('near'), matTree);
+    wood.rotation.y = 0.9;
+    wood.scale.y = 3.3 / TREE_HEIGHT;
+    const sprouts = new THREE.Mesh(treeSprouts(), matLeaves);
+    sprouts.rotation.y = 0.9;
+    canopy.add(wood, sprouts);
+    timber.push(wood);
+    for (let i = 0; i < 3; i++) {
+      const bough = new THREE.Mesh(lanternBough(), matTree);
+      bough.position.y = LANTERN_HEIGHT + LANTERN_HEIGHT_STEP * i + STRING_TOP - 1;
+      bough.rotation.y = -Math.PI / 2 - (i * 2 * Math.PI) / 3;
+      bough.scale.x = 1.3;
+      canopy.add(bough);
+      timber.push(bough);
+    }
+    foliage.add(makeCrown('near', 0, 3.4, 0, 1.75, 0.9));
+    canopy.add(foliage);
+    scene.add(canopy);
+  }
 
   // Hanging sampaguita garlands physically attached right to the left & right wooden boughs
   const makeHangingGarland = (x: number, y: number, z: number, len = 0.88): THREE.Group => {
@@ -784,10 +799,10 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
 
   const garlandZ = trunkZ + 0.72 * 1.3 * METRE;
   const garlandY = (STRING_TOP - 0.09) * METRE;
-  scene.add(makeHangingGarland(0, garlandY, garlandZ, 0.95), makeHangingGarland(0.06, garlandY - 0.1, garlandZ - 0.55, 0.72));
+  if (!bare) scene.add(makeHangingGarland(0, garlandY, garlandZ, 0.95), makeHangingGarland(0.06, garlandY - 0.1, garlandZ - 0.55, 0.72));
 
   // In full-screen clicked park view, ground the long tree on the dusk island lawn with tall branching companion trees
-  if (showParkGround) {
+  if (showParkGround && !bare) {
     const lawn = new THREE.Mesh(
       new THREE.CircleGeometry(60, 48),
       new THREE.MeshStandardMaterial({ color: '#32563F', roughness: 0.96 }),
@@ -847,7 +862,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     [-2.7, 0.7, -4.7, 0.27],
     [2.6, -1.4, -4.9, 0.26],
   ];
-  for (let i = 0; i < distantSpecs.length; i++) {
+  for (let i = 0; i < (bare ? 0 : distantSpecs.length); i++) {
     const [x, y, z, baseScale] = distantSpecs[i]!;
     const sp = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -931,7 +946,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     return { group, wingL, wingR, tailMat, glow };
   };
 
-  const rows = opens ? buildRows({ wood: [wood, ...boughs], glow: haloTex, anisotropy: maxAniso }) : null;
+  const rows = opens && !bare ? buildRows({ wood: timber, glow: haloTex, anisotropy: maxAniso }) : null;
   if (rows) {
     rows.prepare();
     scene.add(rows.group);
@@ -950,6 +965,12 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   const mainCord = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, hangY - 1.05, 8), matRope);
   mainCord.position.y = -(hangY - 1.05) / 2;
   swing.add(ropeLoop, mainCord);
+  if (bare) {
+    // Longer than the picture is high: whatever it hangs from is drawn by the page.
+    mainCord.scale.y = 2;
+    mainCord.position.y = 0;
+    ropeLoop.visible = false;
+  }
 
   const altar = new THREE.Group();
   altar.position.y = -hangY;
@@ -1167,7 +1188,9 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   const halo = new THREE.Sprite(
     new THREE.SpriteMaterial({ map: haloTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
   );
-  halo.scale.set(6.4, 6.4, 1);
+  // Alone on a page it stays inside its picture; the page adds the wider glow.
+  const haloSize = bare ? 4.4 : 6.4;
+  halo.scale.set(haloSize, haloSize, 1);
   halo.position.set(0, 0, -1.3);
   scene.add(halo);
 
@@ -1235,7 +1258,8 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   };
 
   // Realistic 3D drifting bioluminescent fireflies (delicate insect silhouette + fluttering wings + crisp tail glow + soft flight wake)
-  const fireflyTotal = Math.min(28, (highQuality ? 18 : 11) + Math.min(10, Math.floor(lightsCount / 15)));
+  // Nobody has lit it yet: then none fly around it either.
+  const fireflyTotal = bare && lightsCount === 0 ? 0 : Math.min(28, (highQuality ? 18 : 11) + Math.min(10, Math.floor(lightsCount / 15)));
   const fireflies: FireflyRig[] = [];
   const fireflyPalette = ['#EDF682', '#FCE076', '#E4F474', '#F8D466'];
   for (let i = 0; i < fireflyTotal; i++) {
@@ -1629,7 +1653,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     matPetal.emissiveIntensity = 0.16 + p * 0.12 + sampPulse * 0.45;
     paper.uWake.value = p;
     halo.material.opacity = p * (0.42 + breath) + flareBoost * 0.14;
-    halo.scale.setScalar(6.4 * (1 + flareBoost * 0.09));
+    halo.scale.setScalar(haloSize * (1 + flareBoost * 0.09));
     // The photo and the words are lit by the same light.
     const lit = 0.8 + 0.2 * p;
     matPhoto.color.setRGB(lit, lit * (0.985 - 0.02 * (1 - p)), lit * (0.95 - 0.05 * (1 - p)));
@@ -1732,7 +1756,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
       boardSize = boardScale(viewH / (2 * Math.tan((CLOSEUP_FOV * Math.PI) / 360) * dist));
     } else {
       const aspectPad = Math.max(1, 1.32 / Math.max(0.85, camera.aspect));
-      dist = (5.5 - 0.3 * p) * aspectPad * distanceScale;
+      dist = (bare ? 5.5 : 5.5 - 0.3 * p) * aspectPad * distanceScale;
     }
     if (locket && currentSafeInsets) {
       const to = wish === 'open' ? 1 : 0;
@@ -1846,15 +1870,43 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
   };
 
   let warming: Promise<void> | null = null;
-  const warmUp = () => {
+  const warmUp = (unseen = false) => {
     warming ??= (async () => {
       await renderer.compileAsync(scene, camera).catch(() => undefined);
-      // One a frame, so that whatever else is moving keeps moving.
-      for (const tex of [skyTex, bark.map, bark.normalMap, woodTex, darkWoodTex, capizCylTex, leafShadowTex, wordsTex, fireflyGlowTex]) {
+      // Little by little, so that whatever else is moving keeps moving.
+      let since = performance.now();
+      for (const program of renderer.info.programs ?? []) {
+        if (disposed) return;
+        program.getUniforms();
+        program.getAttributes();
+        if (performance.now() - since < 4) continue;
+        await new Promise(requestAnimationFrame);
+        since = performance.now();
+      }
+      for (const tex of [skyTex, ...barks, woodTex, darkWoodTex, capizCylTex, leafShadowTex, wordsTex, fireflyGlowTex, portraitTex, plaqueTex]) {
         if (disposed) return;
         renderer.initTexture(tex);
         await new Promise(requestAnimationFrame);
       }
+      if (!unseen) return;
+      const things: THREE.Object3D[] = [];
+      scene.traverseVisible((thing) => {
+        if (thing instanceof THREE.Mesh || thing instanceof THREE.Points || thing instanceof THREE.Line) things.push(thing);
+      });
+      // Layers, so that what is inside a thing isn't hidden with it.
+      const masks = things.map((thing) => thing.layers.mask);
+      for (const thing of things) thing.layers.mask = 0;
+      since = performance.now();
+      for (const [i, thing] of things.entries()) {
+        if (disposed) break;
+        thing.layers.mask = masks[i]!;
+        renderer.render(scene, camera);
+        thing.layers.mask = 0;
+        if (performance.now() - since < 4) continue;
+        await new Promise(requestAnimationFrame);
+        since = performance.now();
+      }
+      things.forEach((thing, i) => (thing.layers.mask = masks[i]!));
     })();
     return warming;
   };
@@ -1889,8 +1941,7 @@ export function createRisingBellScene(options: RisingBellSceneOptions): RisingBe
     materials.forEach((m) => m.dispose());
     for (const tex of [
       skyTex,
-      bark.map,
-      bark.normalMap,
+      ...barks,
       woodTex,
       darkWoodTex,
       capizCylTex,

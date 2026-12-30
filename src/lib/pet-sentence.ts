@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 import { getPlace } from '../../shared/places.ts';
-import type { DateKind, DeathWording, Lang, Species } from '../../shared/types.ts';
+import type { DateKind, DeathWording, Lang, Memorial, Species } from '../../shared/types.ts';
 import { longDate } from './format.ts';
 
 export interface SentencePet {
@@ -51,6 +51,26 @@ export function petSentence(pet: SentencePet, t: TFunction, lang: Lang): Sentenc
   else text = t('park.words.noDates', dates);
 
   return inParts(text);
+}
+
+/**
+ * "He came home on November 7, 2026 and loved tsinelas.": what else the family told, for the pet's own
+ * page. Nothing when they told neither.
+ */
+export function moreSentence(
+  pet: Pick<Memorial, 'name' | 'sex' | 'adopted' | 'favourite' | 'favouriteLabel'>,
+  t: TFunction,
+  lang: Lang,
+): SentencePart[] {
+  const loved =
+    pet.favouriteLabel?.trim() || (pet.favourite && pet.favourite !== 'other' ? t(`park.words.more.loves.${pet.favourite}`) : '');
+  if (!pet.adopted && !loved) return [];
+  const told = {
+    who: pet.sex ? t(`park.words.more.${pet.sex}`) : pet.name,
+    date: gold(pet.adopted ? longDate(pet.adopted, lang) : ''),
+    thing: gold(loved),
+  };
+  return inParts(t(`park.words.more.${pet.adopted && loved ? 'both' : pet.adopted ? 'came' : 'loved'}`, told));
 }
 
 const inParts = (text: string): SentencePart[] =>

@@ -14,6 +14,7 @@ import { PageScrollbar } from './components/PageScrollbar.tsx';
 import { useT } from './i18n.ts';
 import HomePage from './pages/HomePage.tsx';
 import DatesTodayPage from './pages/DatesTodayPage.tsx';
+import HowPage from './pages/HowPage.tsx';
 import InfoPage, { NotFoundPage } from './pages/InfoPage.tsx';
 import MemorialPage from './pages/MemorialPage.tsx';
 import ParkPage from './pages/ParkPage.tsx';
@@ -46,7 +47,7 @@ const pages = (): RouteObject[] => [
   { path: 'park/:place', element: <ParkPage /> },
   { path: 'search', element: <SearchPage /> },
   { path: 'about', element: <InfoPage page="about" /> },
-  { path: 'how-it-works', element: <InfoPage page="how" /> },
+  { path: 'how-it-works', element: <HowPage /> },
   { path: 'privacy', element: <InfoPage page="privacy" /> },
   { path: 'terms', element: <InfoPage page="terms" /> },
   // Loaded on demand: most visitors only open memorials and walk the parks.

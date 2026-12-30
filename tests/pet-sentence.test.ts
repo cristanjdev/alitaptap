@@ -1,6 +1,6 @@
 import i18next from 'i18next';
 import { describe, expect, it, vi } from 'vitest';
-import { petSentence, todaySentence, todaySigns, type SentencePet } from '../src/lib/pet-sentence.ts';
+import { moreSentence, petSentence, todaySentence, todaySigns, type SentencePet } from '../src/lib/pet-sentence.ts';
 import { en } from '../src/locales/en.ts';
 import { DATE_KINDS, SPECIES, type DateKind } from '../shared/types.ts';
 
@@ -86,5 +86,22 @@ describe('what today is for the pet', () => {
   it('keeps any name as it is, and has words for every kind of date', () => {
     expect(say(['birthday', 'undas'], '{{days}} & $t(brand)')).toBe("Today is {{days}} & $t(brand)'s birthday and Undas.");
     for (const kind of DATE_KINDS) expect(say([kind])).not.toContain('park.words');
+  });
+});
+
+describe('what else the family told, on the pet\'s own page', () => {
+  const told = { name: 'Bogart', sex: null, adopted: null, favourite: null, favouriteLabel: null };
+  const more = (change: Partial<Parameters<typeof moreSentence>[0]>) =>
+    moreSentence({ ...told, ...change }, i18n.t, 'en').map((part) => (part.gold ? `[${part.text}]` : part.text)).join('');
+
+  it('is one short sentence with their answers in gold', () => {
+    expect(more({ adopted: '2026-11-07', sex: 'male' })).toBe('He came home on [November 7, 2026].');
+    expect(more({ favourite: 'ball', sex: 'female' })).toBe('She loved [playing ball].');
+    expect(more({ adopted: '2026-11-07', favourite: 'other', favouriteLabel: 'mangoes' })).toBe('Bogart came home on [November 7, 2026] and loved [mangoes].');
+  });
+
+  it('says nothing when there is nothing more', () => {
+    expect(more({ sex: 'male' })).toBe('');
+    expect(more({ favourite: 'other' })).toBe('');
   });
 });

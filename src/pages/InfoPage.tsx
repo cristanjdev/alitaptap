@@ -4,7 +4,7 @@ import { Footer } from '../components/Header.tsx';
 import { useT } from '../i18n.ts';
 import { useTitle } from '../lib/hooks.ts';
 
-export type InfoKey = 'about' | 'how' | 'privacy' | 'terms';
+export type InfoKey = 'about' | 'privacy' | 'terms';
 
 /** Short text pages. Their final wording comes with the copywriter and the lawyer. */
 export default function InfoPage({ page }: { page: InfoKey }) {

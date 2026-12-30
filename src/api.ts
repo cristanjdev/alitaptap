@@ -133,7 +133,6 @@ export const api = {
   reminder: (slug: string) => request<ReminderState>(`/api/memorials/${enc(slug)}/reminder`),
   setReminder: (slug: string, on: boolean, lang: string) =>
     request<ReminderState>(`/api/memorials/${enc(slug)}/reminder`, { method: 'POST', body: JSON.stringify({ on, lang }) }),
-  reminderExampleUrl: (slug: string, lang: string) => `/api/memorials/${enc(slug)}/reminder/example?lang=${lang}`,
   reminderLink: (id: string, sig: string) => request<ReminderLink>(`/api/reminders/${enc(id)}?s=${enc(sig)}`),
   stopReminder: (id: string, sig: string) => request<{ ok: true }>(`/api/reminders/${enc(id)}/stop?s=${enc(sig)}`, { method: 'POST' }),
 

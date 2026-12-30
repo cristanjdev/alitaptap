@@ -1,6 +1,6 @@
 import { manilaDay } from '../shared/dates.ts';
 import { withLang } from '../shared/paths.ts';
-import { consentText, nextReminder, REMINDER_HOURS } from '../shared/reminders.ts';
+import { nextReminder, REMINDER_CONSENT, REMINDER_HOURS } from '../shared/reminders.ts';
 import type { ReminderLink, ReminderState } from '../shared/types.ts';
 import type { User } from './auth.ts';
 import { outbox, sendBatch, type Email } from './email.ts';
@@ -49,7 +49,7 @@ export async function setReminder(request: Request, env: AppEnv, user: User, slu
   const store = getStore(env);
   const memorial = await store.getMemorial(slug, user.id);
   if (!memorial || 'private' in memorial) return apiError(404, 'not_found');
-  const state = await store.setReminder(user, slug, body.on, lang, consentText(memorial.name));
+  const state = await store.setReminder(user, slug, body.on, lang, REMINDER_CONSENT.en);
   return state ? json(state satisfies ReminderState) : apiError(404, 'not_found');
 }
 

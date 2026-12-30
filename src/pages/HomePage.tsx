@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { parkPath, withLang } from '../../shared/paths.ts';
-import { ISLAND_PARKS, PLACES, type ParkLayout, type Place } from '../../shared/places.ts';
+import { PLACES, type ParkLayout, type Place } from '../../shared/places.ts';
 import { api } from '../api.ts';
 import { Footer } from '../components/Header.tsx';
+import { HomeNight } from '../components/HomeNight.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { LanternBranch } from '../components/LanternBranch.tsx';
 import { useT } from '../i18n.ts';
@@ -42,9 +43,11 @@ export default function HomePage() {
             <div className="home-sheet">
               <div className="home-sheet-actions">
                 <Link to={withLang('/make', lang)} className="btn btn-gold btn-lg grow">{t('header.makeMemorial')}</Link>
-                <Link to={withLang('/#all-parks', lang)} className="icon-button outline" aria-label={t('home.showList')}>
-                  <Icon name="list" />
-                </Link>
+                {layout === 'province' && (
+                  <Link to={withLang('/#all-parks', lang)} className="icon-button outline" aria-label={t('home.showList')}>
+                    <Icon name="list" />
+                  </Link>
+                )}
               </div>
             </div>
           </div>
@@ -61,7 +64,9 @@ export default function HomePage() {
             </section>
           </div>
         )}
-        <AllParks layout={layout} lanternCounts={lanternCounts} />
+        {/* The map opens every island park; the many province parks need a list as well. */}
+        {layout === 'province' && <AllParks lanternCounts={lanternCounts} />}
+        <HomeNight />
       </main>
       <Footer />
     </>
@@ -81,7 +86,7 @@ const GROUPS: { key: ParkGroupKey; places: (p: Place) => boolean }[] = [
 const normalizeSearch = (value: string) =>
   value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-function AllParks({ layout, lanternCounts }: { layout: ParkLayout | null; lanternCounts: Map<string, number> }) {
+function AllParks({ lanternCounts }: { lanternCounts: Map<string, number> }) {
   const { t, lang } = useT();
   const [activeGroup, setActiveGroup] = useState<ParkGroupKey>('luzon');
   const [query, setQuery] = useState('');
@@ -105,95 +110,70 @@ function AllParks({ layout, lanternCounts }: { layout: ParkLayout | null; lanter
     <section id="all-parks" className="all-parks" aria-labelledby="all-parks-title">
       <div className="all-parks-head">
         <h2 id="all-parks-title">{t('home.allParks')}</h2>
-        {layout === 'island' && <p className="muted">{t('home.allParksIntroIsland')}</p>}
-        {layout === 'province' && (
-          <>
-            <p className="muted">{t('home.allParksIntro')}</p>
-            <label className="all-parks-search">
-              <Icon name="search" size={16} />
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={t('home.filterParks')}
-                aria-label={t('home.filterParksLabel')}
-              />
-              {query && (
-                <button
-                  type="button"
-                  className="all-parks-clear"
-                  onClick={() => setQuery('')}
-                  aria-label={t('home.clearFilter')}
-                >
-                  <Icon name="close" size={14} />
-                </button>
-              )}
-            </label>
-          </>
-        )}
+        <p className="muted">{t('home.allParksIntro')}</p>
+        <label className="all-parks-search">
+          <Icon name="search" size={16} />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t('home.filterParks')}
+            aria-label={t('home.filterParksLabel')}
+          />
+          {query && (
+            <button
+              type="button"
+              className="all-parks-clear"
+              onClick={() => setQuery('')}
+              aria-label={t('home.clearFilter')}
+            >
+              <Icon name="close" size={14} />
+            </button>
+          )}
+        </label>
       </div>
 
-      {layout === 'island' && (
-        <ul className="park-links park-links-few island-park-links">
-          {ISLAND_PARKS.map((park) => {
-            const count = lanternCounts.get(park.code) ?? 0;
+      <div className="park-tabs" role="tablist" aria-label={t('home.parkGroupsLabel')}>
+        {grouped.map((group) => {
+          const selected = !normalizedQuery && activeGroup === group.key;
+          return (
+            <button
+              key={group.key}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              className={selected ? 'park-tab is-active' : 'park-tab'}
+              onClick={() => {
+                setQuery('');
+                setActiveGroup(group.key);
+              }}
+            >
+              <span>{t(`home.${group.key}`)}</span>
+              <span className="park-tab-count">{group.items.length}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {visiblePlaces.length === 0 ? (
+        <p className="all-parks-empty">{t('home.noParksMatch', { query: trimmed })}</p>
+      ) : (
+        <ul
+          className={visiblePlaces.length <= 4 ? 'park-links park-links-few' : 'park-links'}
+          role="tabpanel"
+        >
+          {visiblePlaces.map((place) => {
+            const count = lanternCounts.get(place.code) ?? 0;
             return (
-              <li key={park.code}>
-                <Link to={parkPath(park.code, lang)} className={count > 0 ? 'has-lights' : undefined}>
-                  <span>{park.name}</span>
+              <li key={place.code}>
+                <Link to={parkPath(place.code, lang)} className={count > 0 ? 'has-lights' : undefined}>
+                  <span>{place.name}</span>
                   {count > 0 && <span className="park-link-count">{count}</span>}
                 </Link>
               </li>
             );
           })}
         </ul>
-      )}
-
-      {layout === 'province' && (
-        <>
-          <div className="park-tabs" role="tablist" aria-label={t('home.parkGroupsLabel')}>
-            {grouped.map((group) => {
-              const selected = !normalizedQuery && activeGroup === group.key;
-              return (
-                <button
-                  key={group.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  className={selected ? 'park-tab is-active' : 'park-tab'}
-                  onClick={() => {
-                    setQuery('');
-                    setActiveGroup(group.key);
-                  }}
-                >
-                  <span>{t(`home.${group.key}`)}</span>
-                  <span className="park-tab-count">{group.items.length}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {visiblePlaces.length === 0 ? (
-            <p className="all-parks-empty">{t('home.noParksMatch', { query: trimmed })}</p>
-          ) : (
-            <ul
-              className={visiblePlaces.length <= 4 ? 'park-links park-links-few' : 'park-links'}
-              role="tabpanel"
-            >
-              {visiblePlaces.map((place) => {
-                const count = lanternCounts.get(place.code) ?? 0;
-                return (
-                  <li key={place.code}>
-                    <Link to={parkPath(place.code, lang)} className={count > 0 ? 'has-lights' : undefined}>
-                      <span>{place.name}</span>
-                      {count > 0 && <span className="park-link-count">{count}</span>}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </>
       )}
     </section>
   );

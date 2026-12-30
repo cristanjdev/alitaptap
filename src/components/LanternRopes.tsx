@@ -1,12 +1,7 @@
-import { memo, startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { memo, startTransition, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { manilaDay } from '../../shared/dates.ts';
-import { memorialPath } from '../../shared/paths.ts';
-import type { DateKind, Lantern } from '../../shared/types.ts';
-import { useT } from '../i18n.ts';
-import { lifeYears } from '../lib/format.ts';
-import { lanternsOnRope, lanternWidth, ropeDip, ropeSag, todayFirst } from '../lib/lantern-ropes.ts';
-import { todaySigns } from '../lib/pet-sentence.ts';
+import type { Species } from '../../shared/types.ts';
+import { lanternsOnRope, lanternWidth, ropeDip, ropeSag } from '../lib/lantern-ropes.ts';
 import { PetPortrait } from './PetPortrait.tsx';
 
 /** Ropes drawn at first. */
@@ -35,63 +30,125 @@ function nudge(event: PointerEvent<HTMLElement>) {
   );
 }
 
-interface HungLanternProps {
-  lantern: Lantern;
-  /** The pet's dates that fall today. */
-  kinds: DateKind[] | undefined;
-  /** How far the rope has come down here. */
-  down: number;
-  /** Seconds into its swing, so that no two sway together. */
-  start: number;
+export interface HungPet {
+  key: string;
+  name: string;
+  /** Where its lantern leads. */
+  to: string;
+  /** Who is in the window; without one the lantern is dark and waits for a pet. */
+  pet: { slug: string; species: Species; photo: string | null } | null;
+  /** The pet's dates that fall today, in gold: the lantern glows brighter. */
+  days?: string[];
+  /** One short line under the name. */
+  note?: string;
+  /** Someone just lit a firefly here. */
+  lit?: boolean;
+  /** Buttons and links of its own, under the lantern. */
+  foot?: ReactNode;
 }
 
-const HungLantern = memo(function HungLantern({ lantern, kinds, down, start }: HungLanternProps) {
-  const { t, lang } = useT();
-  const signs = kinds ? todaySigns(kinds, lantern.born, manilaDay(), t) : [];
+/** The colours every drawn lantern takes: once on a page that has them. */
+export function LanternPaint() {
   return (
-    <Link
-      to={memorialPath(lantern.slug, lang)}
-      className={signs.length > 0 ? 'hung-lantern is-today' : 'hung-lantern'}
-      style={{ marginTop: down }}
-      onPointerEnter={nudge}
-    >
+    <svg className="lantern-ropes-paint" width="0" height="0" aria-hidden="true">
+      <defs>
+        <linearGradient id="hung-brass" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#e3b65c" />
+          <stop offset="1" stopColor="#8a6225" />
+        </linearGradient>
+        <radialGradient id="hung-paper" r="0.75">
+          <stop offset="0" stopColor="#fff0c4" />
+          <stop offset="0.6" stopColor="#f2d28a" />
+          <stop offset="1" stopColor="#cf9a4c" />
+        </radialGradient>
+      </defs>
+    </svg>
+  );
+}
+
+/** A capiz lantern on its cord, swaying, with `children` in the round window. */
+export function DrawnLantern({ start = 0, dark = false, children }: { start?: number; dark?: boolean; children: ReactNode }) {
+  return (
+    <>
       <span className="hung-glow" aria-hidden="true" />
       <span className="hung-sway" style={{ animationDelay: `${-start}s` }}>
         <span className="hung-nudge">
           <svg viewBox="0 0 110 130" aria-hidden="true">
             <path d="M55 0V15" stroke="#caa566" strokeWidth="2" />
             <path d="M42 14H68L101 34H9Z" fill="#2b150c" />
-            <rect x="11" y="33" width="88" height="86" fill="url(#hung-paper)" />
-            <path d="M34 34V119M76 34V119M11 62H99M11 91H99" stroke="#b9602a" strokeWidth="1.5" opacity="0.55" />
+            <rect x="11" y="33" width="88" height="86" fill={dark ? '#2c4650' : 'url(#hung-paper)'} />
+            <path d="M34 34V119M76 34V119M11 62H99M11 91H99" stroke={dark ? '#0d2431' : '#b9602a'} strokeWidth="1.5" opacity="0.55" />
             <rect x="8" y="31" width="94" height="4.5" rx="2" fill="url(#hung-brass)" />
             <ellipse cx="55" cy="121" rx="54" ry="7" fill="#24120a" />
             <path d="M1 120A54 8 0 0 0 109 120" fill="none" stroke="url(#hung-brass)" strokeWidth="3" />
             <circle cx="55" cy="76" r="37" fill="none" stroke="url(#hung-brass)" strokeWidth="5" />
           </svg>
-          <PetPortrait slug={lantern.slug} species={lantern.species} photo={lantern.photo} alt="" size={76} />
+          {children}
         </span>
       </span>
-      <span className="hung-name">{lantern.name}</span>
-      {signs.length > 0 ? (
-        signs.map((sign) => <span key={sign.board} className="hung-day">{sign.board}</span>)
-      ) : (
-        <span className="hung-years">{lifeYears(lantern, lang)}</span>
-      )}
-    </Link>
+    </>
+  );
+}
+
+/** The rope itself, over the whole width it is given. */
+export function Rope() {
+  return (
+    <svg className="lantern-rope" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0 0Q50 200 100 0" stroke="#7d6336" strokeWidth="3" />
+      <path d="M0 0Q50 200 100 0" stroke="#d2b06d" strokeWidth="1.6" strokeDasharray="4 2.5" />
+    </svg>
+  );
+}
+
+interface HungLanternProps {
+  hung: HungPet;
+  /** How far the rope has come down here. */
+  down: number;
+  /** Seconds into its swing, so that no two sway together. */
+  start: number;
+}
+
+const HungLantern = memo(function HungLantern({ hung, down, start }: HungLanternProps) {
+  const { pet, days = [], note, foot } = hung;
+  const state = days.length > 0 ? ' is-today' : pet ? '' : ' is-dark';
+  return (
+    <>
+      <Link to={hung.to} className={`hung-lantern${state}${hung.lit ? ' is-lit' : ''}`} style={{ marginTop: down }} onPointerEnter={nudge}>
+        <DrawnLantern start={start} dark={!pet}>
+          {pet ? (
+            <PetPortrait slug={pet.slug} species={pet.species} photo={pet.photo} alt="" size={76} />
+          ) : (
+            <span className="portrait hung-plus" aria-hidden="true">+</span>
+          )}
+        </DrawnLantern>
+        <span className="hung-name">{hung.name}</span>
+        {days.map((day) => <span key={day} className="hung-day">{day}</span>)}
+        {note && <span className="hung-years">{note}</span>}
+      </Link>
+      {foot && <div className="hung-foot">{foot}</div>}
+    </>
   );
 });
 
-/** A park's lanterns as a list: hung on ropes, each a link to its pet's memorial. */
-export function LanternRopes({ lanterns, today }: { lanterns: Lantern[]; today: ReadonlyMap<string, DateKind[]> }) {
+interface LanternRopesProps {
+  pets: readonly HungPet[];
+  /** Fewer and bigger lanterns, for a short list or one with buttons. */
+  large?: boolean;
+  /** No more ropes than this, however many pets. */
+  most?: number;
+}
+
+/** Pets as a list of lanterns hung on ropes, each a link. When one rope is enough they hang in its middle. */
+export function LanternRopes({ pets, large = false, most = Infinity }: LanternRopesProps) {
   const listRef = useRef<HTMLUListElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<Place>({ each: 3, across: 360, from: 0, width: 360 });
   const [ropes, setRopes] = useState(ROPES);
   const [ropeHeight, setRopeHeight] = useState(0);
-  const { each, across, from, width } = place;
+  const { across, from, width } = place;
+  const each = Math.min(place.each, Math.max(1, pets.length));
 
-  const ordered = useMemo(() => todayFirst(lanterns, today), [lanterns, today]);
-  const all = Math.ceil(lanterns.length / each);
+  const all = Math.min(most, Math.ceil(pets.length / each));
   const drawn = Math.min(ropes, all);
 
   useLayoutEffect(() => {
@@ -100,7 +157,7 @@ export function LanternRopes({ lanterns, today }: { lanterns: Lantern[]; today: 
       const box = list.getBoundingClientRect();
       if (box.width === 0) return;
       const next = {
-        each: lanternsOnRope(box.width),
+        each: lanternsOnRope(box.width, large),
         across: document.documentElement.clientWidth,
         from: box.left,
         width: box.width,
@@ -116,7 +173,7 @@ export function LanternRopes({ lanterns, today }: { lanterns: Lantern[]; today: 
       watch.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [drawn]);
+  }, [drawn, large]);
 
   useEffect(() => {
     if (drawn === all) return;
@@ -134,10 +191,12 @@ export function LanternRopes({ lanterns, today }: { lanterns: Lantern[]; today: 
     return () => watch.disconnect();
   }, [drawn, all, ropeHeight]);
 
-  const room = width / each;
+  const room = width / place.each;
+  const edge = (width - room * each) / 2;
   const style = {
     '--each': each,
-    '--lantern': `${lanternWidth(room)}px`,
+    '--room': `${room}px`,
+    '--lantern': `${lanternWidth(room, large)}px`,
     '--sag': `${ropeSag(across)}px`,
     '--across': `${across}px`,
     '--from': `${-from}px`,
@@ -145,36 +204,14 @@ export function LanternRopes({ lanterns, today }: { lanterns: Lantern[]; today: 
 
   return (
     <>
-      <svg className="lantern-ropes-paint" width="0" height="0" aria-hidden="true">
-        <defs>
-          <linearGradient id="hung-brass" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="#e3b65c" />
-            <stop offset="1" stopColor="#8a6225" />
-          </linearGradient>
-          <radialGradient id="hung-paper" r="0.75">
-            <stop offset="0" stopColor="#fff0c4" />
-            <stop offset="0.6" stopColor="#f2d28a" />
-            <stop offset="1" stopColor="#cf9a4c" />
-          </radialGradient>
-        </defs>
-      </svg>
+      <LanternPaint />
       <ul className="lantern-ropes" ref={listRef} style={style}>
-        {ordered.slice(0, drawn * each).map((lantern, i) => {
+        {pets.slice(0, drawn * each).map((hung, i) => {
           const at = i % each;
           return (
-            <li key={lantern.slug}>
-              {at === 0 && (
-                <svg className="lantern-rope" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                  <path d="M0 0Q50 200 100 0" stroke="#7d6336" strokeWidth="3" />
-                  <path d="M0 0Q50 200 100 0" stroke="#d2b06d" strokeWidth="1.6" strokeDasharray="4 2.5" />
-                </svg>
-              )}
-              <HungLantern
-                lantern={lantern}
-                kinds={today.get(lantern.slug)}
-                down={ropeDip(from + room * (at + 0.5), across)}
-                start={(i * 2.7) % 11}
-              />
+            <li key={hung.key}>
+              {at === 0 && <Rope />}
+              <HungLantern hung={hung} down={ropeDip(from + edge + room * (at + 0.5), across)} start={(i * 2.7) % 11} />
             </li>
           );
         })}

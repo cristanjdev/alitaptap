@@ -28,13 +28,9 @@ export function nextReminder(pet: DatedPet, from: string): { day: string; kinds:
 
 /**
  * What the person agrees to when they turn reminders on, stored word for word as proof of
- * consent. The page shows this same sentence (src/locales/en.ts). A Filipino version needs a
+ * consent. The page shows these same words (src/locales/en.ts). A Filipino version needs a
  * native speaker: add it here and in fil.ts together.
  */
 export const REMINDER_CONSENT: Record<'en', string> = {
-  en: "Email me on {{name}}'s marked dates, at the address I signed in with. I can stop anytime, from a link in every reminder.",
+  en: 'Remind Me by Email',
 };
-
-export function consentText(name: string): string {
-  return REMINDER_CONSENT.en.replace('{{name}}', name);
-}

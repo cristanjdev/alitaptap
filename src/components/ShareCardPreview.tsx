@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import * as THREE from 'three';
 import type { Quality } from '../park/quality.ts';
 import { createRisingBellScene, type RisingBellSceneController } from '../park/rising-bell-scene.ts';
 import { CARD_HEIGHT, CARD_WIDTH } from '../lib/photo.ts';
@@ -21,7 +20,12 @@ export interface ShareCardPreviewProps extends CardTypography {
   quality: Quality;
   reducedMotion: boolean;
   ariaLabel: string;
-  replayLabel: string;
+  /** Hold one still picture, its lantern unlit, until this ends. */
+  still: boolean;
+  /** The slowest part is over: what is left happens beside other movement. */
+  onBuilt: () => void;
+  /** The first picture is drawn, photo and all. */
+  onReady: () => void;
   onFallback: () => void;
 }
 
@@ -37,13 +41,14 @@ export default function ShareCardPreview({
   quality,
   reducedMotion,
   ariaLabel,
-  replayLabel,
+  still,
+  onBuilt,
+  onReady,
   onFallback,
 }: ShareCardPreviewProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const glCanvasRef = useRef<HTMLCanvasElement>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
-  const replayRef = useRef<(() => void) | null>(null);
   const controlsRef = useRef<{
     updatePortrait: (src: string | null, fallback: string) => void;
     updatePlaque: (nextName: string, nextSub: string) => void;
@@ -51,6 +56,15 @@ export default function ShareCardPreview({
 
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion;
+
+  const stillRef = useRef(still);
+  stillRef.current = still;
+
+  const onBuiltRef = useRef(onBuilt);
+  onBuiltRef.current = onBuilt;
+
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
 
   const onFallbackRef = useRef(onFallback);
   onFallbackRef.current = onFallback;
@@ -99,6 +113,7 @@ export default function ShareCardPreview({
         viewOffsetX: CARD_VIEW_OFFSET_X,
         distanceScale: CARD_DISTANCE_SCALE,
         lookAtY: CARD_LOOK_AT_Y,
+        hangStill: true,
       });
     } catch {
       onFallbackRef.current();
@@ -112,35 +127,27 @@ export default function ShareCardPreview({
     canvas.addEventListener('webglcontextlost', handleContextLost, false);
 
     let wake = reducedMotionRef.current ? 1 : 0;
-    let targetWake = reducedMotionRef.current ? 1 : 0;
-    let wakeTimer: number | null = null;
-    if (!reducedMotionRef.current) {
-      wakeTimer = window.setTimeout(() => {
-        targetWake = 1;
-      }, 260);
-    }
-
-    replayRef.current = () => {
-      if (wakeTimer !== null) {
-        window.clearTimeout(wakeTimer);
-        wakeTimer = null;
-      }
-      wake = 0;
-      targetWake = 0;
-      wakeTimer = window.setTimeout(() => {
-        targetWake = 1;
-      }, 180);
-    };
+    let time = 0;
+    let live = true;
+    let drawn = false;
+    /** Something changed that a still picture has to show. */
+    let stale = false;
 
     controlsRef.current = {
       updatePortrait: (src, fallback) => {
-        void controller.updatePortrait(src, fallback);
+        void controller.updatePortrait(src, fallback).then(() => {
+          stale = true;
+        });
       },
-      updatePlaque: (nextName, nextSub) => controller.updatePlaque(nextName, nextSub),
+      updatePlaque: (nextName, nextSub) => {
+        controller.updatePlaque(nextName, nextSub);
+        stale = true;
+      },
     };
 
     const resize = () => {
       controller.resize(wrap.clientWidth, wrap.clientHeight);
+      stale = true;
     };
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(wrap);
@@ -158,41 +165,50 @@ export default function ShareCardPreview({
         : null;
     intersectionObserver?.observe(wrap);
 
-    const clock = new THREE.Clock();
-    let rafId = 0;
-
-    const tick = () => {
-      rafId = requestAnimationFrame(tick);
-      if (document.hidden || !inView) {
-        clock.getDelta();
-        return;
-      }
-
-      const dt = Math.min(clock.getDelta(), 0.05);
-      const time = clock.elapsedTime;
-      const calm = reducedMotionRef.current;
-
-      const dir = targetWake - wake;
-      if (Math.abs(dir) > 0.001) {
-        wake += calm ? dir : Math.sign(dir) * Math.min(Math.abs(dir), dt / 3.2);
-      }
-
+    const draw = (dt: number) => {
+      stale = false;
       controller.renderFrame({
         wake,
         time,
         dt,
         orbitYaw: CARD_DEFAULT_YAW,
         orbitPitch: CARD_DEFAULT_PITCH,
-        calm,
+        calm: reducedMotionRef.current,
       });
     };
 
+    let rafId = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      rafId = requestAnimationFrame(tick);
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+      if (!drawn || document.hidden || !inView) return;
+      if (stillRef.current) {
+        if (stale) draw(0);
+        return;
+      }
+      time += dt;
+      if (wake < 1) wake = reducedMotionRef.current ? 1 : Math.min(1, wake + dt / 3.2);
+      draw(dt);
+    };
     rafId = requestAnimationFrame(tick);
 
+    onBuiltRef.current();
+    // The rest gets ready before the card moves.
+    void Promise.allSettled([controller.ready, fontsReady()])
+      .then(() => (live ? controller.warmUp(true) : undefined))
+      .catch(() => undefined)
+      .then(() => {
+        if (!live) return;
+        draw(0);
+        drawn = true;
+        onReadyRef.current();
+      });
+
     return () => {
-      replayRef.current = null;
+      live = false;
       controlsRef.current = null;
-      if (wakeTimer !== null) window.clearTimeout(wakeTimer);
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       intersectionObserver?.disconnect();
@@ -210,20 +226,9 @@ export default function ShareCardPreview({
   }, [name, subtitle]);
 
   return (
-    <div ref={wrapRef} className="made-stage-preview" role="img" aria-label={ariaLabel}>
-      <canvas ref={glCanvasRef} className="made-stage-gl" />
-      <canvas ref={overlayCanvasRef} className="made-stage-overlay" width={CARD_WIDTH * 2} height={CARD_HEIGHT * 2} />
-      {!reducedMotion && (
-        <button
-          type="button"
-          className="made-stage-replay"
-          onClick={() => replayRef.current?.()}
-          aria-label={replayLabel}
-          title={replayLabel}
-        >
-          <span aria-hidden="true">↻</span>
-        </button>
-      )}
+    <div ref={wrapRef} className="card-live" role="img" aria-label={ariaLabel}>
+      <canvas ref={glCanvasRef} />
+      <canvas ref={overlayCanvasRef} width={CARD_WIDTH * 2} height={CARD_HEIGHT * 2} />
     </div>
   );
 }

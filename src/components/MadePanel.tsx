@@ -1,21 +1,45 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { manilaDay } from '../../shared/dates.ts';
-import { memorialPath, parkPath, withLang } from '../../shared/paths.ts';
-import { parkName, placeName } from '../../shared/places.ts';
+import { memorialPath, withLang } from '../../shared/paths.ts';
+import { placeName } from '../../shared/places.ts';
 import type { MadeMemorial, Memorial } from '../../shared/types.ts';
 import { api } from '../api.ts';
 import { useT } from '../i18n.ts';
-import { lifeYears, longDate } from '../lib/format.ts';
+import { lifeYears } from '../lib/format.ts';
 import { useReducedMotion } from '../lib/hooks.ts';
 import { portraitUrl } from '../lib/portrait.ts';
 import { cardJpeg, cardPng, drawShareCard, keptCard, shareCardBio } from '../lib/share-card.ts';
 import { detectQuality } from '../park/quality.ts';
 import { Dialog } from './Dialog.tsx';
-import { GoldDot } from './GoldDot.tsx';
 import { Icon } from './Icon.tsx';
+import { Letter } from './Letter.tsx';
 
-const ShareCardPreview = lazy(() => import('./ShareCardPreview.tsx'));
+const loadPreview = () => import('./ShareCardPreview.tsx');
+const ShareCardPreview = lazy(loadPreview);
+
+/** Fetches the card's code and grows its tree while nothing else is going on, so its envelope opens at once. */
+export async function prepareShareCard(): Promise<void> {
+  const quiet = () =>
+    new Promise<void>((go) => {
+      if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(() => go(), { timeout: 4000 });
+      else window.setTimeout(go, 200);
+    });
+  const { webgl2, saveData } = detectQuality();
+  if (!webgl2 || saveData) return;
+  try {
+    const [, shape, textures] = await Promise.all([loadPreview(), import('../park/tree-shape.ts'), import('../park/tree-textures.ts')]);
+    // Each is remembered once made. One at a time, so the page never waits for all of them.
+    for (const make of [() => shape.treeWood('near'), () => shape.treeWood('far'), () => shape.treeCrown('near'), () => textures.barkTextures()]) {
+      await quiet();
+      make();
+    }
+  } catch {
+    // The card still opens, only later.
+  }
+}
+
+/** The envelope doesn't wait for a slow photo longer than this. */
+const LONGEST_WAIT = 1600;
 
 interface Card {
   /** Null when the card is the saved one on the server, fetched only if shared as a picture. */
@@ -49,11 +73,15 @@ function triggerDownload(blob: Blob, fileName: string): void {
 }
 
 /**
- * Shown once on a new memorial's page, or anytime via "Share card": combines the live 3D
- * Rising Capiz Bell-Lantern share card preview, PNG & animated GIF downloads, memorial
- * details, owner links, and quick link-copying into one balanced dusk stage.
+ * The share card, in an envelope: once on a new memorial's page and anytime via "Share Card".
+ * The card is live 3D where the device can, and downloads as a picture or a moving one.
  */
-export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made?: MadeMemorial | null; onDone: () => void }) {
+export function MadePanel({ memorial, made, headingId, onDone }: {
+  memorial: Memorial;
+  made?: MadeMemorial | null;
+  headingId: string;
+  onDone: () => void;
+}) {
   const { t, lang } = useT();
   const { name, slug } = memorial;
   const pending = made?.status === 'pending';
@@ -64,9 +92,10 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
   const [copied, setCopied] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [busyPng, setBusyPng] = useState(false);
+  const [built, setBuilt] = useState(false);
+  const [cardReady, setCardReady] = useState(false);
+  const [out, setOut] = useState(false);
   const [gifProgress, setGifProgress] = useState<number | null>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const headingId = useId();
   const downloadTitleId = useId();
   const shareFiles = canShareFiles();
 
@@ -86,8 +115,13 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
   const exportKey = `${slug}|${name}|${cardLine}|${usablePhotoUrl ?? ''}|${memorial.counts.lights}`;
 
   useEffect(() => {
-    heading.current?.focus();
-  }, []);
+    if (pending) return;
+    const timer = window.setTimeout(() => {
+      setBuilt(true);
+      setCardReady(true);
+    }, LONGEST_WAIT);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
 
   useEffect(() => {
     if (!copied) return;
@@ -95,9 +129,9 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
     return () => window.clearTimeout(timer);
   }, [copied]);
 
-  // Keep a lightweight 2D fallback image ready for non-WebGL2 devices or while Three.js loads
+  // A flat picture of the card, for devices that can't show the live one.
   useEffect(() => {
-    if (pending) return;
+    if (pending || canShow3d) return;
     let live = true;
     let objectUrl: string | null = null;
     const show = (blob: Blob) => {
@@ -134,13 +168,12 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
       live = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [pending, slug, name, cardLine, usablePhotoUrl, memorial.species, memorial.photo?.card, t]);
+  }, [pending, canShow3d, slug, name, cardLine, usablePhotoUrl, memorial.species, memorial.photo?.card, t]);
 
   const pngFileName = `${slug}-alitaptap.png`;
   const gifFileName = `${slug}-alitaptap.gif`;
   const sharePath = memorialPath(slug, lang);
   const shareUrl = `${window.location.origin}${sharePath}`;
-  const displayUrl = `${window.location.host}${sharePath}`;
 
   const build3dInput = () => ({
     name,
@@ -260,14 +293,14 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
     }
   };
 
-  const hasCard = !pending && (canShow3d || card !== null);
+  const heading = pending ? t('made.titlePending', { name }) : made ? t('made.title', { name }) : t('made.cardTitle', { name });
 
-  if (!hasCard) {
+  if (pending) {
     return (
       <section className="made-panel made-panel-pending" aria-labelledby={headingId}>
         <div className="made-panel-pending-head">
-          <h2 id={headingId} ref={heading} tabIndex={-1}>
-            {pending ? t('made.titlePending', { name }) : made ? t('made.title', { name }) : t('made.cardTitle', { name })}
+          <h2 id={headingId} tabIndex={-1} data-first-focus>
+            {heading}
           </h2>
           <div className="made-panel-pending-links">
             {memorial.isOwner && (
@@ -285,37 +318,50 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
             </button>
           </div>
         </div>
-        <p className="made-panel-copy">{pending ? t(memorial.visibility === 'public' ? 'made.bodyPendingTree' : 'made.bodyPending', { name }) : t('made.body', { name })}</p>
+        <p className="made-panel-copy">{t(memorial.visibility === 'public' ? 'made.bodyPendingTree' : 'made.bodyPending', { name })}</p>
         {made?.photo === 'pending' && <p className="muted made-panel-note">{t('made.photoPending')}</p>}
       </section>
     );
   }
 
-  const today = manilaDay();
-  const park = memorial.lantern ? parkName(memorial.lantern.place) : null;
-  const visibilityLabel =
-    memorial.visibility === 'public'
-      ? t('made.details.visibilityPublic')
-      : memorial.visibility === 'unlisted'
-        ? t('made.details.visibilityUnlisted')
-        : t('made.details.visibilityPrivate');
-  const passedDate = memorial.passed
-    ? longDate(memorial.passed, lang)
-    : memorial.passedYear
-      ? String(memorial.passedYear)
-      : null;
-  const createdDay = memorial.createdAt ? manilaDay(new Date(memorial.createdAt)) : made ? today : null;
-  const createdValue = createdDay ? longDate(createdDay, lang) : years || petKind;
-
-  const fallbackImg = card ? (
-    <img className="made-stage-img" src={card.url} alt={t('made.cardAlt', { name })} width={1200} height={630} />
-  ) : null;
+  const saving = busyPng || gifProgress !== null;
+  const picture = card && (
+    <img src={card.url} alt={t('made.cardAlt', { name })} width={1200} height={630} onLoad={() => !canShow3d && setCardReady(true)} />
+  );
 
   return (
-    <section className="made-stage" aria-labelledby={headingId}>
-      <div className="made-stage-frame">
+    <>
+      <h2 id={headingId} className="visually-hidden" tabIndex={-1} data-first-focus>
+        {heading}
+      </h2>
+      <Letter
+        open={built || cardReady}
+        ready={cardReady}
+        onOpened={() => setOut(true)}
+        onClose={onDone}
+        closeLabel={t('memorial.close')}
+        note={made?.photo === 'pending' ? t('made.photoPending') : null}
+        actions={
+          <>
+            {shareFiles && (
+              <button type="button" className="letter-main" disabled={saving} onClick={() => void sharePicture()}>
+                <Icon name="share" size={18} />
+                {busyPng && !downloadOpen ? t('made.makingPng') : t('made.shareImage')}
+              </button>
+            )}
+            <button type="button" className="letter-link" onClick={() => void copyLink()}>
+              <Icon name="link" size={18} />
+              <span aria-live="polite">{copied ? t('memorial.copied') : t('memorial.copyLink')}</span>
+            </button>
+            <button type="button" className={shareFiles ? 'letter-download' : 'letter-download letter-main'} disabled={saving} onClick={openDownload}>
+              <Icon name="download" size={18} />
+              {t('made.downloadImage')}
+            </button>
+          </>
+        }
+      >
         {canShow3d ? (
-          <Suspense fallback={fallbackImg}>
+          <Suspense fallback={null}>
             <ShareCardPreview
               name={name}
               line={cardLine}
@@ -328,116 +374,16 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
               quality={quality}
               reducedMotion={reducedMotion}
               ariaLabel={t('made.cardAlt', { name })}
-              replayLabel={t('made.replayCard')}
+              still={!out}
+              onBuilt={() => setBuilt(true)}
+              onReady={() => setCardReady(true)}
               onFallback={() => setWebglFailed(true)}
             />
           </Suspense>
         ) : (
-          fallbackImg
+          picture
         )}
-      </div>
-
-      <div className="made-stage-controls">
-        <div className="made-stage-head">
-          <span className="made-stage-status">
-            <GoldDot />
-            <span>{visibilityLabel}</span>
-          </span>
-          <div className="made-stage-rail-right">
-            {memorial.isOwner && (
-              <div className="made-stage-owner-links">
-                <Link className="made-stage-chip" to={withLang(`/family/${slug}`, lang)}>
-                  {t('memorial.family')}
-                </Link>
-                <Link className="made-stage-chip accent" to={withLang(`/edit/${slug}`, lang)}>
-                  <Icon name="edit" size={13} />
-                  <span>{t('memorial.edit')}</span>
-                </Link>
-              </div>
-            )}
-            <button
-              type="button"
-              className="made-stage-close"
-              onClick={onDone}
-              aria-label={t('made.done')}
-              title={t('made.done')}
-            >
-              <Icon name="close" size={16} />
-            </button>
-          </div>
-        </div>
-
-        <div className="made-stage-copy">
-          <h2 id={headingId} ref={heading} tabIndex={-1}>
-            {made ? t('made.title', { name }) : t('made.cardTitle', { name })}
-          </h2>
-          <p>{t('made.body', { name })}</p>
-        </div>
-
-        <dl className="made-stage-details">
-          <div className="made-stage-detail">
-            <dt>{park ? t('made.details.lanternSpot') : t('made.details.visibility')}</dt>
-            <dd>
-              {park && memorial.lantern ? (
-                <Link className="made-stage-detail-link" to={parkPath(memorial.lantern.place, lang, slug)} state={{ visit: true }}>
-                  {park}
-                </Link>
-              ) : (
-                visibilityLabel
-              )}
-            </dd>
-          </div>
-          <div className="made-stage-detail">
-            <dt>{memorial.lantern ? t('made.details.grove') : t('made.details.memorialYears')}</dt>
-            <dd>
-              {memorial.lantern ? t('park.grove', { n: memorial.lantern.grove + 1 }) : years || t(`species.${memorial.species}`)}
-            </dd>
-          </div>
-          <div className="made-stage-detail">
-            <dt>{passedDate ? t(`memorial.deathWording.${memorial.deathWording}`) : t('make.save.kind')}</dt>
-            <dd>{passedDate ?? petKind}</dd>
-          </div>
-          <div className="made-stage-detail">
-            <dt>{createdDay ? t('made.details.createdOn') : t('made.details.visibility')}</dt>
-            <dd>{createdDay ? createdValue : visibilityLabel}</dd>
-          </div>
-        </dl>
-
-        <div className="made-stage-linkrow" aria-label={t('made.details.shareLink')}>
-          <span className="made-stage-url" title={shareUrl}>
-            {displayUrl}
-          </span>
-          <button type="button" className="made-stage-copybtn" onClick={() => void copyLink()}>
-            <Icon name="link" size={14} />
-            <span>{copied ? t('memorial.copied') : t('memorial.copyLink')}</span>
-          </button>
-        </div>
-
-        {made?.photo === 'pending' && <p className="made-stage-note">{t('made.photoPending')}</p>}
-
-        <div className={shareFiles ? 'made-stage-actions' : 'made-stage-actions single'}>
-          {shareFiles && (
-            <button
-              type="button"
-              className="btn btn-gold"
-              disabled={busyPng || gifProgress !== null}
-              onClick={() => void sharePicture()}
-            >
-              <Icon name="share" size={16} />
-              {busyPng && !downloadOpen ? t('made.makingPng') : t('made.shareImage')}
-            </button>
-          )}
-          <button
-            type="button"
-            className={shareFiles ? 'btn made-stage-ghost' : 'btn btn-gold'}
-            disabled={busyPng || gifProgress !== null}
-            onClick={openDownload}
-          >
-            <Icon name="download" size={16} />
-            {t('made.downloadImage')}
-          </button>
-        </div>
-      </div>
+      </Letter>
 
       <Dialog
         open={downloadOpen}
@@ -498,6 +444,6 @@ export function MadePanel({ memorial, made, onDone }: { memorial: Memorial; made
           </div>
         </div>
       </Dialog>
-    </section>
+    </>
   );
 }

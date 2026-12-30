@@ -8,13 +8,14 @@ import { api } from '../api.ts';
 import { useT } from '../i18n.ts';
 import { lifeYears, longDate } from '../lib/format.ts';
 import { lanternBack } from '../lib/lantern-back.ts';
-import { petSentence, todaySentence, todaySigns, type SentencePart } from '../lib/pet-sentence.ts';
+import { petSentence, todaySentence, todaySigns } from '../lib/pet-sentence.ts';
 import { portraitUrl } from '../lib/portrait.ts';
 import type { CloseupHolder } from '../park/closeup.ts';
 import { ASIDE, boardRoom, type Insets, type LanternFlight } from '../park/lantern-flight.ts';
 import type { LanternRow } from '../park/lantern-flight.ts';
 import type { Flare } from '../park/Lanterns.tsx';
 import type { Quality } from '../park/quality.ts';
+import { GoldWords } from './GoldWords.tsx';
 import { Icon, type IconName } from './Icon.tsx';
 import { LanternRows } from './LanternRows.tsx';
 import { PetPortrait } from './PetPortrait.tsx';
@@ -38,8 +39,6 @@ const LOWER_MS = 480;
 const NOTE_MS = 5000;
 /** A story of up to this many letters is written larger, so that it doesn't look lost. */
 const SHORT_STORY = 90;
-/** A date or a name longer than this may break into two lines. */
-const WHOLE_LETTERS = 26;
 /** How tall a story is before "Read More": as many lines as the styles give it, or fewer. */
 function closedHeight(story: HTMLElement): number {
   const style = getComputedStyle(story);
@@ -171,17 +170,6 @@ export interface ParkLanternFullViewProps {
 
 /** 1200 lights read 1.2K, so a number never outgrows its coin. */
 const COUNT = new Intl.NumberFormat('en', { notation: 'compact' });
-
-/** A sentence with the family's answers in gold; a short answer stays on one line. */
-function GoldWords({ parts }: { parts: SentencePart[] }) {
-  return parts.map((part, i) =>
-    part.gold ? (
-      <strong key={i} className={part.text.length <= WHOLE_LETTERS ? 'is-whole' : undefined}>{part.text}</strong>
-    ) : (
-      part.text
-    ),
-  );
-}
 
 /** What is on a button of the ledge: the icon, the label, and how many. */
 function DockFace({ icon, label, count = 0, given = 0, iconLast = false }: {
@@ -575,11 +563,6 @@ export function ParkLanternFullView({
               openLabel={t('park.openLantern')}
               closeLabel={t('park.closeLantern')}
               ariaLabel={t('memorial.lanternStage.label', { name: lantern.name })}
-              replayLabel={t('memorial.lanternStage.replay')}
-              turnLabel={t('memorial.lanternStage.turn')}
-              dragHint={t('memorial.lanternStage.dragHint')}
-              hideControls
-              hideHint
               wheelZoom
               awake={awake}
               leaving={phase === 'lower' || phase === 'leave'}

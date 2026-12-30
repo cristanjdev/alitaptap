@@ -13,7 +13,7 @@ interface Point {
 
 export const BOATS: readonly (Point & { scale: number; flip?: boolean })[] = [
   { x: 272, y: 448, scale: 1.12 },
-  { x: 692, y: 282, scale: 0.74 },
+  { x: 692, y: 298, scale: 0.74 },
   { x: 724, y: 598, scale: 0.92, flip: true },
 ];
 

@@ -20,11 +20,6 @@ export const fil: PartialStrings = {
       rainbow_bridge: 'Tumawid na sa rainbow bridge',
       missing: 'Hindi na nakauwi',
     },
-    goneLine: {
-      passed_away: 'Pumanaw · {{date}}',
-      rainbow_bridge: 'Tumawid na sa rainbow bridge · {{date}}',
-      missing: 'Hindi na nakauwi · huling nakita {{date}}',
-    },
   },
   home: {
     lightFor: 'Sindihan si {{name}}',

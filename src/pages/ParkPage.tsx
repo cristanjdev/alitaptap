@@ -1,6 +1,6 @@
 import { useCallback, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { datesOn, manilaDay } from '../../shared/dates.ts';
+import { datesOn, lifeSpanYears, manilaDay } from '../../shared/dates.ts';
 import { memorialPath, parkPath, withLang } from '../../shared/paths.ts';
 import { isParkCode, isSpecialPark, parkName, placeName } from '../../shared/places.ts';
 import type { DatesTodayItem, Grove, Lantern, MadeMemorial, Memorial, OfferingKind, ParkSummary } from '../../shared/types.ts';
@@ -9,7 +9,7 @@ import { CharacterBadge, CharacterPicker, preloadPicker } from '../components/Ch
 import { GoldDot } from '../components/GoldDot.tsx';
 import { Footer } from '../components/Header.tsx';
 import { Icon } from '../components/Icon.tsx';
-import { LanternRopes } from '../components/LanternRopes.tsx';
+import { LanternRopes, type HungPet } from '../components/LanternRopes.tsx';
 import { PageLoading } from '../components/Loading.tsx';
 import { ParkLanternFullView } from '../components/ParkLanternFullView.tsx';
 import { ParkKeys, ParkSheet, ParkSign } from '../components/ParkSign.tsx';
@@ -18,6 +18,8 @@ import { useT } from '../i18n.ts';
 import { givenThisHour, rememberGiven, sendGift, type GiftKind } from '../lib/giving.ts';
 import { useSignedIn } from '../lib/account.ts';
 import { lanternBack } from '../lib/lantern-back.ts';
+import { todayFirst } from '../lib/lantern-ropes.ts';
+import { todaySigns } from '../lib/pet-sentence.ts';
 import { useAsync, useCoarsePointer, useNarrow, usePresence, useReducedMotion, useTitle } from '../lib/hooks.ts';
 import { portraitUrl } from '../lib/portrait.ts';
 import { readCharacter, saveCharacter, type CharacterId } from '../park/characters.ts';
@@ -967,9 +969,24 @@ function ParkList({
   const { t, lang } = useT();
   const [filter, setFilter] = useState('');
   const term = filter.trim().toLowerCase();
-  const shown = term ? lanterns.filter((l) => l.name.toLowerCase().includes(term)) : lanterns;
   const dates = useAsync(() => api.datesToday(place), [place]);
-  const today = useMemo(() => new Map(dates.data?.map((pet) => [pet.slug, pet.kinds])), [dates.data]);
+  const hung = useMemo(() => {
+    const today = new Map(dates.data?.map((pet) => [pet.slug, pet.kinds]));
+    const day = manilaDay();
+    return todayFirst(lanterns, today).map((pet): HungPet => {
+      const { from, to } = lifeSpanYears(pet);
+      const days = todaySigns(today.get(pet.slug) ?? [], pet.born, day, t).map((sign) => sign.board);
+      return {
+        key: pet.slug,
+        name: pet.name,
+        to: memorialPath(pet.slug, lang),
+        pet,
+        days,
+        note: days.length > 0 ? undefined : [...new Set([from, to])].filter(Boolean).join(' – '),
+      };
+    });
+  }, [lanterns, dates.data, t, lang]);
+  const shown = useMemo(() => (term ? hung.filter((pet) => pet.name.toLowerCase().includes(term)) : hung), [hung, term]);
 
   return (
     <div className="page-light">
@@ -1022,7 +1039,7 @@ function ParkList({
             <p className="park-list-none muted">{t('search.none', { q: filter.trim() })}</p>
           ) : (
             // Today's pets hang first, so the ropes wait for the dates; without them the list still comes.
-            dates.status !== 'loading' && <LanternRopes lanterns={shown} today={today} />
+            dates.status !== 'loading' && <LanternRopes pets={shown} />
           )}
         </div>
       </main>
